@@ -27,6 +27,7 @@ use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::GenericDisplayRow;
 use crate::bottom_pane::selection_popup_common::measure_rows_height;
 use crate::bottom_pane::selection_popup_common::render_rows;
+use crate::bottom_pane::selection_popup_common::row_hits;
 use crate::bottom_pane::slash_commands::SlashCommandItem;
 use crate::bottom_pane::slash_commands::builtins_for_input;
 use crate::key_hint::KeyBindingListExt;
@@ -115,6 +116,28 @@ impl WidgetRef for ArgumentPopup {
             MAX_POPUP_ROWS,
             "no matches",
         );
+    }
+}
+
+impl super::PopupRows for ArgumentPopup {
+    fn row_hits(&self, area: Rect) -> Vec<crate::bottom_pane::mouse_hits::RowHit> {
+        row_hits(area, &self.rows(), &self.state, MAX_POPUP_ROWS)
+    }
+
+    fn row_count(&self) -> usize {
+        self.matches.len()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.state.selected_idx
+    }
+
+    fn select_row(&mut self, index: usize) {
+        let len = self.matches.len();
+        if index < len {
+            self.state.selected_idx = Some(index);
+            self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+        }
     }
 }
 

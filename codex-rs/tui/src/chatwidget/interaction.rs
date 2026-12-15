@@ -61,7 +61,20 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.bottom_pane.handle_composer_mouse(event)
+        let handled = self.bottom_pane.handle_composer_mouse(event);
+        // A popup click replays the popup's accept key; route its result like the key path does.
+        if let Some(input_result) = self.bottom_pane.take_composer_popup_input_result() {
+            if matches!(
+                input_result,
+                InputResult::None | InputResult::ParentOwnedInputBlocked
+            ) {
+                self.refresh_startup_recovery();
+            }
+            crate::startup_recovery::submitted(&input_result);
+            self.sync_backend_banner_view();
+            self.handle_composer_input_result(input_result, /*had_modal_or_popup*/ true);
+        }
+        handled
     }
 
     /// Snapshot the paste target without changing pending submissions. Unlike mouse paste,
