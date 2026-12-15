@@ -24,6 +24,7 @@ pub(super) struct Disclosure {
     pub(super) clamp_after_collapse: bool,
     pub(super) live_ids: Vec<String>,
     pub(super) keymap: RuntimeKeymap,
+    pub(super) body_click: crate::bottom_pane::mouse_hits::ClickTracker<EntryKey>,
 }
 
 impl Default for Disclosure {
@@ -36,6 +37,7 @@ impl Default for Disclosure {
             clamp_after_collapse: false,
             live_ids: Vec::new(),
             keymap: RuntimeKeymap::defaults(),
+            body_click: Default::default(),
         }
     }
 }
@@ -382,7 +384,7 @@ impl TranscriptView {
         true
     }
 
-    fn toggle_activity(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
+    pub(super) fn toggle_activity(&mut self, cells: &[Arc<dyn HistoryCell>], index: usize) {
         let ids = self.activity_ids(cells, index);
         if ids.is_empty() {
             return;

@@ -6,6 +6,7 @@
 //! Recap tail spacing is reserved by layout and never enters selectable cell content.
 
 mod activity;
+mod activity_click;
 mod bookmark;
 mod composer_gap;
 mod copy_mode;

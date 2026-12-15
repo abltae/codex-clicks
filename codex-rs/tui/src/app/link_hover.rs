@@ -277,6 +277,17 @@ impl App {
                 .is_some_and(|mouse| self.transcript_link_at(mouse).is_some())
         {
             PointerShape::Link
+        } else if self.chat_widget.no_modal_or_popup_active()
+            && self
+                .hover_pointer(tui, tui.link_hover.mouse)
+                .is_some_and(|mouse| {
+                    mouse.modifiers.is_empty()
+                        && self
+                            .transcript_view
+                            .is_disclosure_target(Position::new(mouse.column, mouse.row))
+                })
+        {
+            PointerShape::Link
         } else {
             PointerShape::Default
         };
