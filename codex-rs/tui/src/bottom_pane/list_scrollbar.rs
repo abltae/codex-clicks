@@ -89,11 +89,9 @@ impl Geometry {
         }
         let len = ((track * self.visible + self.total / 2) / self.total).clamp(1, track);
         let max_first = self.max_first();
-        let start = if max_first == 0 {
-            0
-        } else {
-            ((track - len) * self.first.min(max_first) + max_first / 2) / max_first
-        };
+        let start = ((track - len) * self.first.min(max_first) + max_first / 2)
+            .checked_div(max_first)
+            .unwrap_or(0);
         (start as u16, len as u16)
     }
 

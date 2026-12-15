@@ -27,6 +27,7 @@ use crate::bottom_pane::mouse_hits::ClickOutcome;
 use crate::bottom_pane::mouse_hits::ClickTracker;
 use crate::bottom_pane::mouse_hits::RowHit;
 use crate::bottom_pane::mouse_hits::row_at;
+use crate::key_hint::KeyBinding;
 
 /// Row geometry and selection hooks that a composer popup exposes to pointer handling.
 pub(in crate::bottom_pane) trait PopupRows {
@@ -237,7 +238,7 @@ impl ChatComposer {
                     .popups
                     .restricted_input_mode
                     .and_then(|_| self.submit_keys.first())
-                    .map(|binding| binding.parts())
+                    .map(KeyBinding::parts)
                     .unwrap_or((KeyCode::Enter, KeyModifiers::NONE));
                 KeyEvent::new(code, modifiers)
             }
