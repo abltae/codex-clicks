@@ -1043,6 +1043,11 @@ pub struct Tui {
     #[schemars(schema_with = "crate::tui_mouse_scroll::schema")]
     pub mouse_scroll_speed: Option<f64>,
 
+    /// Let mouse clicks choose options in fullscreen popups and lists.
+    /// Defaults to `true`. When `false`, popups only respond to the mouse wheel.
+    #[serde(default = "default_true")]
+    pub mouse_clicks: bool,
+
     /// Copy selected transcript, footer, or composer text when the mouse button is released.
     /// Defaults to `auto`: enabled except in direct terminals known to forward their native
     /// copy shortcut (Ghostty 1.2+, Kitty on macOS, Windows Terminal, and VS Code on Windows).

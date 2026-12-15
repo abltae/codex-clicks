@@ -53,6 +53,20 @@ status_line_use_colors = false
 }
 
 #[test]
+fn config_toml_deserializes_mouse_clicks() {
+    let tui = |toml: &str| {
+        toml::from_str::<ConfigToml>(toml)
+            .expect("TOML deserialization should succeed for TUI config")
+            .tui
+            .expect("tui config should deserialize")
+    };
+
+    assert!(tui("[tui]").mouse_clicks);
+    assert!(tui("[tui]\nmouse_clicks = true").mouse_clicks);
+    assert!(!tui("[tui]\nmouse_clicks = false").mouse_clicks);
+}
+
+#[test]
 fn config_toml_deserializes_terminal_resize_reflow_config() {
     let toml = r#"
 [tui]
@@ -188,6 +202,7 @@ fn empty_tui_table_uses_config_defaults() {
             collapse_turn_details: true,
             alternate_screen: AltScreenMode::Auto,
             status_line_use_colors: true,
+            mouse_clicks: true,
             pet_anchor: TuiPetAnchor::Composer,
             ..Tui::default()
         }

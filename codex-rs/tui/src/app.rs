@@ -279,6 +279,7 @@ mod right_click_paste;
 mod root_view;
 mod status_line_settings;
 mod statusline_picker;
+mod view_mouse;
 pub(crate) use right_click_paste::PasteEnvironment;
 mod pane_motion;
 mod safety_buffering;

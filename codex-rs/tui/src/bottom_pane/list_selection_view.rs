@@ -60,6 +60,9 @@ use super::selection_tabs::tab_bar_height;
 use std::cell::Cell;
 use unicode_width::UnicodeWidthStr;
 
+#[path = "list_selection_mouse.rs"]
+mod mouse;
+
 /// Minimum list width (in content columns) required before the side-by-side
 /// layout is activated. Keeps the list usable even when sharing horizontal
 /// space with the side content panel.
@@ -400,6 +403,7 @@ pub(crate) struct ListSelectionView {
     /// Called when the picker is dismissed via Esc/Ctrl+C without selecting.
     on_cancel: OnCancelCallback,
     keymap: ListKeymap,
+    mouse: mouse::ListMouseState,
 }
 
 const SELECTION_TOGGLE_ON_PREFIX: &str = "[*] ";
@@ -557,6 +561,7 @@ impl ListSelectionView {
             allow_cancel: params.allow_cancel,
             on_cancel: params.on_cancel,
             keymap,
+            mouse: Default::default(),
         };
         s.apply_filter();
         if s.tabs_enabled() && !has_initial_selected_idx && s.state.selected_idx.is_none() {
@@ -1514,6 +1519,10 @@ impl BottomPaneView for ListSelectionView {
         }
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_list_mouse(event)
+    }
+
     fn handle_paste(&mut self, pasted: String) -> bool {
         if !self.search_field_visible() {
             return false;
@@ -1704,6 +1713,7 @@ impl Renderable for ListSelectionView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.rendered_item_count.set(/*val*/ 0);
         self.search_cursor.set(/*val*/ None);
+        self.mouse.record_rows(/*rendered*/ None);
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -1906,6 +1916,11 @@ impl Renderable for ListSelectionView {
                 ),
             };
             self.rendered_item_count.set(rendered_rows.items);
+            self.mouse.record_rows(Some(mouse::RenderedRows {
+                area: render_area,
+                display: self.row_display,
+                column_width,
+            }));
             if above_area.height > 0 && below_area.height > 0 {
                 render_scroll_indicators(
                     Rect::new(
