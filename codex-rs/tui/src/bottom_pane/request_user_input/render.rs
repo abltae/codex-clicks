@@ -216,6 +216,7 @@ impl RequestUserInputOverlay {
             width: content_area.width,
             height: rows_height,
         };
+        self.pointer.record_list(rows_area);
         render_rows(
             rows_area,
             buf,
@@ -247,6 +248,8 @@ impl RequestUserInputOverlay {
     }
 
     pub(super) fn render_ui_at(&self, area: Rect, buf: &mut Buffer, now: Instant) {
+        self.pointer.record_list(Rect::default());
+        self.pointer.record_hint(Rect::default());
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -262,6 +265,12 @@ impl RequestUserInputOverlay {
         }
         let sections = self.layout_sections(content_area);
         let notes_visible = self.notes_ui_visible();
+        self.pointer.record_list(sections.options_area);
+        self.pointer.record_hint(if notes_visible {
+            sections.notes_area
+        } else {
+            Rect::default()
+        });
 
         // Progress header keeps the user oriented across multiple questions.
         let progress_line = if let Some(countdown) = self.auto_resolution_countdown_text_at(now) {

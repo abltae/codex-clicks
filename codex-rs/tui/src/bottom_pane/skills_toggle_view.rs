@@ -34,6 +34,8 @@ use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
 
+mod mouse;
+
 const SEARCH_PLACEHOLDER: &str = "Type to search skills";
 
 pub(crate) struct SkillsToggleItem {
@@ -54,6 +56,7 @@ pub(crate) struct SkillsToggleView {
     search_query: String,
     filtered_indices: Vec<usize>,
     keymap: ListKeymap,
+    pointer: super::toggle_list_mouse::ListPointer<mouse::Hint>,
 }
 
 impl SkillsToggleView {
@@ -83,6 +86,7 @@ impl SkillsToggleView {
             search_query: String::new(),
             filtered_indices: Vec::new(),
             keymap,
+            pointer: Default::default(),
         };
         view.apply_filter();
         view
@@ -244,6 +248,10 @@ impl BottomPaneView for SkillsToggleView {
         }
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
+    }
+
     fn handle_paste(&mut self, pasted: String) -> bool {
         let Some(pasted) = normalize_pasted_search_query(&pasted) else {
             return false;
@@ -318,6 +326,7 @@ impl Renderable for SkillsToggleView {
             Line::from(query_span).render(search_area, buf);
         }
 
+        self.pointer.record_list(render_area);
         if render_area.height > 0 {
             render_rows_single_line(
                 render_area,
@@ -335,6 +344,7 @@ impl Renderable for SkillsToggleView {
             width: footer_area.width.saturating_sub(2),
             height: footer_area.height,
         };
+        self.pointer.record_hint(hint_area);
         Paragraph::new(hint_lines).dim().render(hint_area, buf);
     }
 }

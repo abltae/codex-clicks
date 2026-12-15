@@ -20,6 +20,7 @@ use crossterm::event::KeyModifiers;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 mod layout;
+mod mouse;
 pub(super) mod render;
 
 use crate::app_event_sender::AppEventSender;
@@ -167,6 +168,7 @@ pub(crate) struct RequestUserInputOverlay {
     interrupt_turn_keys: Vec<KeyBinding>,
     interrupt_turn_hint: Option<ShortcutHint>,
     list_keymap: ListKeymap,
+    pointer: mouse::OverlayPointer,
 }
 
 impl RequestUserInputOverlay {
@@ -228,6 +230,7 @@ impl RequestUserInputOverlay {
             interrupt_turn_keys: keymap.chat.interrupt_turn.clone(),
             interrupt_turn_hint: keymap.primary_hint(KeymapContext::Chat, "interrupt_turn"),
             list_keymap: keymap.list,
+            pointer: Default::default(),
         };
         overlay.reset_for_request();
         overlay.ensure_focus_available();
@@ -1461,6 +1464,10 @@ impl BottomPaneView for RequestUserInputOverlay {
 
     fn is_complete(&self) -> bool {
         self.done
+    }
+
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {

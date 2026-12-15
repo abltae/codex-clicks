@@ -80,7 +80,18 @@ pub(super) fn render_rows_single_line(
     rendered.lines.saturating_add(/*rhs*/ 2).min(area.height)
 }
 
-/// Screen rectangles of the rows `render_rows_single_line` paints for the same inputs.
+/// Row rectangles [`render_rows`] paints into `area` for the same inputs.
+pub(super) fn row_hits(
+    area: Rect,
+    rows: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+) -> Vec<super::mouse_hits::RowHit> {
+    let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
+    rows::row_hits_with_col_width_mode(body, rows, state, max_results, COLUMNS)
+}
+
+/// Row rectangles [`render_rows_single_line`] paints into `area` for the same inputs.
 pub(super) fn row_hits_single_line(
     area: Rect,
     rows: &[GenericDisplayRow],

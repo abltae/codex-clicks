@@ -243,6 +243,7 @@ mod selection_tabs;
 pub(crate) use selection_tabs::render_filled_tab_bar;
 mod startup;
 mod textarea;
+mod toggle_list_mouse;
 pub(crate) use textarea::TextArea;
 pub(crate) use textarea::TextAreaState;
 mod unified_exec_footer;
