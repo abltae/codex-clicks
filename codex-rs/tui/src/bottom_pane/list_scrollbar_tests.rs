@@ -101,13 +101,12 @@ fn track_click_jumps_and_keeps_selection_visible() {
     // Bottom of the track: the thumb moves to the end, the list scrolls to the last page.
     let response = bar.handle_mouse(down(BAR, 4), &mut s, never_disabled);
     assert!(response.consumed);
+    assert_eq!(s.scroll_top, 0);
+    let response = bar.handle_mouse(up(BAR, 4), &mut s, never_disabled);
+    assert!(response.consumed);
     assert!(response.selection_changed);
     assert_eq!(s.scroll_top, 14);
     assert_eq!(s.selected_idx, Some(14));
-    assert!(
-        bar.handle_mouse(up(BAR, 4), &mut s, never_disabled)
-            .consumed
-    );
     assert_eq!(column(&render(&bar, &s, 20), BAR), "↑│││█↓");
 }
 
@@ -149,10 +148,11 @@ fn arrow_click_scrolls_one_row_and_selection_follows_only_when_needed() {
     render(&bar, &s, 20);
     let response = bar.handle_mouse(down(BAR, 5), &mut s, never_disabled);
     assert!(response.consumed);
+    assert_eq!(s.scroll_top, 0);
+    let response = bar.handle_mouse(up(BAR, 5), &mut s, never_disabled);
     assert!(!response.selection_changed);
     assert_eq!(s.scroll_top, 1);
     assert_eq!(s.selected_idx, Some(3));
-    bar.handle_mouse(up(BAR, 5), &mut s, never_disabled);
     render(&bar, &s, 20);
 
     // The up arrow scrolls back; at the top edge it does nothing.
@@ -171,8 +171,8 @@ fn held_arrow_repeats_until_release() {
     render(&bar, &s, 20);
     let t0 = Instant::now();
     bar.handle_mouse_at(down(BAR, 5), t0, &mut s, never_disabled);
-    assert_eq!(s.scroll_top, 1);
-    assert_eq!(s.selected_idx, Some(1));
+    assert_eq!(s.scroll_top, 0);
+    assert_eq!(s.selected_idx, Some(0));
     assert_eq!(
         bar.next_frame_delay_at(t0),
         Some(SCROLLBAR_REPEAT_INITIAL_DELAY)
@@ -186,10 +186,10 @@ fn held_arrow_repeats_until_release() {
     let t1 = t0 + SCROLLBAR_REPEAT_INITIAL_DELAY;
     let response = bar.tick(t1, &mut s, never_disabled);
     assert!(response.redraw);
-    assert_eq!(s.scroll_top, 2);
+    assert_eq!(s.scroll_top, 1);
     assert_eq!(bar.next_frame_delay_at(t1), Some(SCROLLBAR_REPEAT_INTERVAL));
     bar.tick(t1 + SCROLLBAR_REPEAT_INTERVAL, &mut s, never_disabled);
-    assert_eq!(s.scroll_top, 3);
+    assert_eq!(s.scroll_top, 2);
     // Still visible while held even if the pointer report says otherwise.
     assert!(bar.is_visible());
 
@@ -199,7 +199,7 @@ fn held_arrow_repeats_until_release() {
     );
     assert_eq!(bar.next_frame_delay_at(t1), None);
     bar.tick(t1 + Duration::from_secs(5), &mut s, never_disabled);
-    assert_eq!(s.scroll_top, 3);
+    assert_eq!(s.scroll_top, 2);
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn held_arrow_stops_at_the_end_and_when_dragged_off() {
     render(&bar, &s, 20);
     let t0 = Instant::now();
     bar.handle_mouse_at(down(BAR, 5), t0, &mut s, never_disabled);
-    assert_eq!(s.scroll_top, 14);
+    assert_eq!(s.scroll_top, 13);
     bar.tick(t0 + SCROLLBAR_REPEAT_INITIAL_DELAY, &mut s, never_disabled);
     assert_eq!(s.scroll_top, 14);
     assert_eq!(bar.next_frame_delay_at(t0), None);
@@ -219,6 +219,11 @@ fn held_arrow_stops_at_the_end_and_when_dragged_off() {
     bar.handle_mouse_at(down(BAR, 5), t0, &mut s, never_disabled);
     bar.handle_mouse_at(drag(BAR, 4), t0, &mut s, never_disabled);
     assert_eq!(bar.next_frame_delay_at(t0), None);
+    assert!(
+        bar.handle_mouse(up(BAR, 5), &mut s, never_disabled)
+            .consumed
+    );
+    assert_eq!(s.scroll_top, 0);
 }
 
 #[test]
@@ -229,6 +234,7 @@ fn scrolling_skips_disabled_rows() {
     // Row 1 is disabled: scrolling down one row lands the selection on row 2.
     let disabled = |i: usize| i == 1;
     bar.handle_mouse(down(BAR, 5), &mut s, disabled);
+    bar.handle_mouse(up(BAR, 5), &mut s, disabled);
     assert_eq!(s.scroll_top, 1);
     assert_eq!(s.selected_idx, Some(2));
 }

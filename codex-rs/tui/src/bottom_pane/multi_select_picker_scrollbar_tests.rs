@@ -143,12 +143,12 @@ fn held_arrow_repeats_until_release() {
     let area = rows_area(&picker);
     let (bar, arrow) = (area.right() - 1, area.bottom() - 1);
     assert!(picker.handle_mouse(mouse(MouseEventKind::Down(MouseButton::Left), bar, arrow)));
-    assert_eq!(picker.state.scroll_top, 1);
+    assert_eq!(picker.state.scroll_top, 0);
     assert!(picker.next_frame_delay().is_some());
     assert!(picker.pre_draw_tick(Instant::now() + Duration::from_secs(1)));
-    assert_eq!(picker.state.scroll_top, 2);
+    assert_eq!(picker.state.scroll_top, 1);
     assert!(picker.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), bar, arrow)));
     assert_eq!(picker.next_frame_delay(), None);
     assert!(!picker.pre_draw_tick(Instant::now() + Duration::from_secs(5)));
-    assert_eq!(picker.state.scroll_top, 2);
+    assert_eq!(picker.state.scroll_top, 1);
 }

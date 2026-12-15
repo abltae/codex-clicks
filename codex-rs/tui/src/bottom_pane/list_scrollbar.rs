@@ -26,6 +26,8 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::style::Stylize;
 
+use super::mouse_hits::ClickOutcome;
+use super::mouse_hits::ClickTracker;
 use super::mouse_hits::RowHit;
 use super::scroll_state::ScrollState;
 
@@ -150,6 +152,8 @@ struct Repeat {
 pub(crate) struct ListScrollbar {
     geometry: Cell<Option<Geometry>>,
     hovered: bool,
+    clicks: ClickTracker<Part>,
+    owns_press: bool,
     /// Pointer offset within the thumb while dragging it.
     drag_grab: Option<u16>,
     repeat: Option<Repeat>,
@@ -254,6 +258,13 @@ impl ListScrollbar {
         if super::is_vertical_wheel(event) {
             return ScrollbarResponse::default();
         }
+        if !event.modifiers.is_empty() {
+            self.clicks.reset();
+            self.owns_press = false;
+            self.drag_grab = None;
+            self.repeat = None;
+            return ScrollbarResponse::default();
+        }
         let Some(geometry) = self.geometry.get() else {
             return ScrollbarResponse::default();
         };
@@ -268,42 +279,33 @@ impl ListScrollbar {
             .flatten();
 
         match event.kind {
-            MouseEventKind::Down(MouseButton::Left) if event.modifiers.is_empty() => {
+            MouseEventKind::Down(MouseButton::Left) => {
                 self.drag_grab = None;
                 self.repeat = None;
-                if let Some(part) = part {
-                    response.consumed = true;
+                let pressed = self.clicks.handle(event, |_, _| part);
+                self.owns_press = matches!(pressed, ClickOutcome::Pressed(_));
+                response.consumed = self.owns_press;
+                if let ClickOutcome::Pressed(part) = pressed {
                     match part {
                         Part::UpArrow | Part::DownArrow => {
-                            let step = if part == Part::UpArrow { -1 } else { 1 };
-                            response.selection_changed = self.scroll_by(step, state, &is_disabled);
                             self.repeat = Some(Repeat {
-                                step,
+                                step: if part == Part::UpArrow { -1 } else { 1 },
                                 deadline: now + SCROLLBAR_REPEAT_INITIAL_DELAY,
                             });
                         }
                         Part::Thumb(grab) => self.drag_grab = Some(grab),
-                        Part::Track(offset) => {
-                            let (_, len) = geometry.thumb();
-                            let start = i32::from(offset) - i32::from(len / 2);
-                            let first = geometry.first_for_thumb_start(start);
-                            response.selection_changed = self.scroll_to(first, state, &is_disabled);
-                            // Keep dragging from where the pointer grabbed the moved thumb.
-                            let moved = self.geometry.get().unwrap_or(geometry);
-                            let (new_start, _) = moved.thumb();
-                            self.drag_grab = Some(offset.saturating_sub(new_start));
-                        }
+                        Part::Track(_) => {}
                     }
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
+                self.clicks.handle(event, |_, _| None);
+                response.consumed = self.owns_press;
                 if let Some(grab) = self.drag_grab {
-                    response.consumed = true;
                     let offset = i32::from(event.row) - i32::from(geometry.track_top());
                     let first = geometry.first_for_thumb_start(offset - i32::from(grab));
                     response.selection_changed = self.scroll_to(first, state, &is_disabled);
                 } else if let Some(repeat) = self.repeat {
-                    response.consumed = true;
                     let arrow = if repeat.step < 0 {
                         Part::UpArrow
                     } else {
@@ -315,8 +317,21 @@ impl ListScrollbar {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if self.drag_grab.take().is_some() | self.repeat.take().is_some() {
-                    response.consumed = true;
+                response.consumed = std::mem::take(&mut self.owns_press);
+                self.drag_grab = None;
+                self.repeat = None;
+                if let ClickOutcome::Clicked(target) = self.clicks.handle(event, |_, _| part) {
+                    response.selection_changed = match target {
+                        Part::UpArrow => self.scroll_by(-1, state, &is_disabled),
+                        Part::DownArrow => self.scroll_by(1, state, &is_disabled),
+                        Part::Track(offset) => {
+                            let (_, len) = geometry.thumb();
+                            let start = i32::from(offset) - i32::from(len / 2);
+                            let first = geometry.first_for_thumb_start(start);
+                            self.scroll_to(first, state, &is_disabled)
+                        }
+                        Part::Thumb(_) => false,
+                    };
                 }
             }
             _ => {}
@@ -339,15 +354,24 @@ impl ListScrollbar {
         if now < repeat.deadline {
             return ScrollbarResponse::default();
         }
+        self.clicks.reset();
         let before = self.geometry.get().map(|g| g.first);
         let selection_changed = self.scroll_by(repeat.step, state, &is_disabled);
         let after = self.geometry.get().map(|g| g.first);
-        if before == after {
+        if before == after
+            || self.geometry.get().is_some_and(|geometry| {
+                if repeat.step < 0 {
+                    geometry.first == 0
+                } else {
+                    geometry.first == geometry.max_first()
+                }
+            })
+        {
             // Reached the end of the list: stop scheduling frames.
             self.repeat = None;
             return ScrollbarResponse {
                 selection_changed,
-                redraw: selection_changed,
+                redraw: before != after || selection_changed,
                 ..Default::default()
             };
         }

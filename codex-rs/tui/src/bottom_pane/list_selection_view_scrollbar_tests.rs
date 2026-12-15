@@ -212,16 +212,16 @@ fn held_arrow_repeats_on_tick_and_stops_on_release() {
         bar,
         down_arrow
     )));
-    assert_eq!(view.state.scroll_top, 1);
+    assert_eq!(view.state.scroll_top, 0);
     let delay = view.next_frame_delay().expect("repeat scheduled");
     assert!(delay <= SCROLLBAR_REPEAT_INITIAL_DELAY);
 
     let later = Instant::now() + Duration::from_secs(1);
     assert!(view.pre_draw_tick(later));
-    assert_eq!(view.state.scroll_top, 2);
+    assert_eq!(view.state.scroll_top, 1);
     render(&view);
     assert!(view.pre_draw_tick(later + Duration::from_secs(1)));
-    assert_eq!(view.state.scroll_top, 3);
+    assert_eq!(view.state.scroll_top, 2);
     assert_selection_visible(&view);
 
     assert!(view.handle_mouse(mouse(
@@ -231,7 +231,7 @@ fn held_arrow_repeats_on_tick_and_stops_on_release() {
     )));
     assert_eq!(view.next_frame_delay(), None);
     assert!(!view.pre_draw_tick(later + Duration::from_secs(5)));
-    assert_eq!(view.state.scroll_top, 3);
+    assert_eq!(view.state.scroll_top, 2);
 }
 
 #[test]
