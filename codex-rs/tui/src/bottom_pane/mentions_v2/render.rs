@@ -195,6 +195,7 @@ fn render_rows(
         items: visible_items,
         has_above: start_idx > 0,
         has_below: start_idx + visible_items < rows.len(),
+        start_idx,
     }
 }
 

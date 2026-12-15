@@ -163,6 +163,7 @@ mod effort_status_line;
 mod experimental_features_view;
 mod file_search_popup;
 mod footer;
+mod list_scrollbar;
 mod list_selection_view;
 mod memories_settings_view;
 mod mentions_v2;

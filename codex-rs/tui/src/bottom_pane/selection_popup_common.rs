@@ -388,6 +388,8 @@ pub(crate) struct RenderedRows {
     pub(crate) has_above: bool,
     /// Includes a description whose final wrapped lines were clipped.
     pub(crate) has_below: bool,
+    /// Index of the first painted row (the window start the renderer derived).
+    pub(crate) start_idx: usize,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -495,6 +497,7 @@ fn render_rows_inner(
         items: rendered_items,
         has_above: start_idx > 0,
         has_below: clipped || start_idx + rendered_items < rows_all.len(),
+        start_idx,
     }
 }
 
@@ -693,6 +696,7 @@ fn render_rows_single_line_inner(
         items: rendered_lines as usize,
         has_above: start_idx > 0,
         has_below: start_idx + usize::from(rendered_lines) < rows_all.len(),
+        start_idx,
     }
 }
 

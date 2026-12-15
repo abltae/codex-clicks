@@ -41,6 +41,7 @@ use crate::wrapping::word_wrap_lines;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::bottom_pane_view::ViewCompletion;
+use super::list_scrollbar::ListScrollbar;
 pub(crate) use super::picker_style::PickerSurface;
 use super::picker_style::render_scroll_indicators;
 use super::picker_style::selection_style;
@@ -382,6 +383,7 @@ pub(crate) struct ListSelectionView {
     last_selected_actual_idx: Option<usize>,
     rendered_item_count: Cell<usize>,
     search_cursor: Cell<Option<(u16, u16)>>,
+    scrollbar: ListScrollbar,
     header: Box<dyn Renderable>,
     header_view_all_hint: Option<ShortcutHint>,
     header_gap: u16,
@@ -544,6 +546,7 @@ impl ListSelectionView {
             last_selected_actual_idx: None,
             rendered_item_count: Cell::new(/*value*/ 0),
             search_cursor: Cell::new(/*value*/ None),
+            scrollbar: ListScrollbar::default(),
             header,
             header_view_all_hint: params.header_view_all_hint,
             header_gap: params.header_gap,
@@ -1310,6 +1313,23 @@ impl BottomPaneView for ListSelectionView {
         self.presentation
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        // Scrollbar overlay: runs before row handling and owns presses on the bar.
+        let scrollbar = self.handle_scrollbar_mouse(event);
+        if scrollbar.consumed {
+            return true;
+        }
+        scrollbar.redraw
+    }
+
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        self.tick_scrollbar(now)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        self.scrollbar.next_frame_delay()
+    }
+
     fn keymap_contexts(&self) -> KeymapContextSet {
         if self.search_field_visible()
             && let Some(editor) = &self.search_editor
@@ -1704,6 +1724,7 @@ impl Renderable for ListSelectionView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.rendered_item_count.set(/*val*/ 0);
         self.search_cursor.set(/*val*/ None);
+        self.scrollbar.forget_geometry();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -1906,6 +1927,9 @@ impl Renderable for ListSelectionView {
                 ),
             };
             self.rendered_item_count.set(rendered_rows.items);
+            let (start, items) = (rendered_rows.start_idx, rendered_rows.items);
+            self.scrollbar
+                .render(render_area, rows.len(), start, items, buf);
             if above_area.height > 0 && below_area.height > 0 {
                 render_scroll_indicators(
                     Rect::new(
@@ -2009,6 +2033,9 @@ impl Renderable for ListSelectionView {
         }
     }
 }
+
+#[path = "list_selection_view_scrollbar.rs"]
+mod scrollbar;
 
 impl ListSelectionView {
     pub(crate) fn rendered_item_count(&self) -> usize {
