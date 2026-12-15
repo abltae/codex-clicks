@@ -135,11 +135,7 @@ fn mouse_is_held_while_an_editor_is_opening() {
     assert_eq!(panel.picker.active_tab_id(), Some("Appearance"));
 }
 
-// Row clicks and wheel scrolling come from `ListSelectionView::handle_mouse` (foundation branch).
-// These pass once it is merged; run with `--ignored` to check the panel glue.
-
 #[test]
-#[ignore = "needs foundation's ListSelectionView row clicks; un-ignore after merge"]
 fn mouse_clicking_toggle_value_saves_it() {
     let (mut panel, mut rx) = panel();
     let buf = render(&panel);
@@ -159,7 +155,6 @@ fn mouse_clicking_toggle_value_saves_it() {
 }
 
 #[test]
-#[ignore = "needs foundation's ListSelectionView row clicks; un-ignore after merge"]
 fn mouse_clicking_editor_value_opens_editor_without_key_suppression() {
     let (mut panel, mut rx) = panel();
     let buf = render(&panel);
@@ -174,7 +169,6 @@ fn mouse_clicking_editor_value_opens_editor_without_key_suppression() {
 }
 
 #[test]
-#[ignore = "needs foundation's ListSelectionView wheel; un-ignore after merge"]
 fn mouse_wheel_moves_config_selection() {
     let (mut panel, _rx) = panel();
     let buf = render(&panel);

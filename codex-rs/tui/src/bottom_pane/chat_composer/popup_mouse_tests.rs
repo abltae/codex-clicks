@@ -302,11 +302,12 @@ fn disabled_commands_ignore_pointer_input() {
 fn popup_rows_match_painted_labels() {
     let (mut composer, _rx) = new_test_composer();
     open_file_popup(&mut composer);
+    let (_, painted_row) = find(&composer, "src/map.rs");
     let popup_area = composer.popups.pointer.area.get();
     let ActivePopup::File(popup) = &composer.popups.active else {
         unreachable!()
     };
     let hits = popup.row_hits(popup_area);
     assert_eq!(hits.len(), 2);
-    assert_eq!(hits[1].area.y, find(&composer, "src/map.rs").1);
+    assert_eq!(hits[1].area.y, painted_row);
 }

@@ -409,6 +409,7 @@ impl Renderable for ExperimentalFeaturesView {
             super::picker_rows::layout(content_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
+        self.pointer.record_wheel_area(area);
         let rows_painted =
             render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none());
         self.pointer.record_list(if rows_painted {

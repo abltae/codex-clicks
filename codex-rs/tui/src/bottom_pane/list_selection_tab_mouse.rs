@@ -134,6 +134,8 @@ mod tests {
     fn mouse_clicking_tab_switches_like_tab_key() {
         let changes = Arc::new(AtomicUsize::new(0));
         let mut view = tabbed_view(Some(changes.clone()));
+        let keyboard_changes = Arc::new(AtomicUsize::new(0));
+        let mut keyboard_view = tabbed_view(Some(keyboard_changes.clone()));
         let area = Rect::new(
             /*x*/ 3, /*y*/ 2, /*width*/ 60, /*height*/ 12,
         );
@@ -143,14 +145,17 @@ mod tests {
         assert_eq!(click(&mut view, find(&buf, "gamma")), (true, true));
         assert_eq!(view.active_tab_id(), Some("gamma"));
         assert_eq!(view.selected_actual_idx(), Some(0));
-        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        keyboard_view.handle_key_event(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));
+        assert_eq!(keyboard_view.active_tab_id(), view.active_tab_id());
+        let after_switch = changes.load(Ordering::SeqCst);
+        assert_eq!(after_switch, keyboard_changes.load(Ordering::SeqCst));
         assert!(try_find(&render(&view, area), "three").is_some());
 
         // Clicking the active tab is consumed but changes nothing.
         let buf = render(&view, area);
         assert_eq!(click(&mut view, find(&buf, "gamma")), (true, true));
         assert_eq!(view.active_tab_id(), Some("gamma"));
-        assert_eq!(changes.load(Ordering::SeqCst), 1);
+        assert_eq!(changes.load(Ordering::SeqCst), after_switch);
 
         // The keyboard path agrees with the click path.
         view.handle_key_event(KeyEvent::new(KeyCode::Left, KeyModifiers::NONE));

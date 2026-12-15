@@ -406,6 +406,7 @@ impl Renderable for MemoriesSettingsView {
             super::picker_rows::layout(body_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
+        self.pointer.record_wheel_area(area);
         self.pointer.record_list(render_area);
         if render_area.height > 0 {
             render_rows(

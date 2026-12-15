@@ -17,32 +17,14 @@ use ratatui::layout::Rect;
 use ratatui::text::Line;
 use unicode_width::UnicodeWidthStr;
 
-use super::mouse_hits::ClickOutcome;
-use super::mouse_hits::ClickTracker;
 use super::mouse_hits::RowHit;
 use super::mouse_hits::row_at;
+use super::pointer_click::PlainClick;
+use super::pointer_click::PointerOutcome;
 use super::scroll_state::ScrollState;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::ShortcutHint;
 use crate::keymap::ListKeymap;
-
-/// Feed `event` to `tracker`, treating modifier-held button events as non-clicks so they stay
-/// with link/selection handling.
-pub(crate) fn plain_click<T: Copy + PartialEq>(
-    tracker: &mut ClickTracker<T>,
-    event: MouseEvent,
-    target_at: impl Fn(u16, u16) -> Option<T>,
-) -> ClickOutcome<T> {
-    let button_event = matches!(
-        event.kind,
-        MouseEventKind::Down(_) | MouseEventKind::Up(_) | MouseEventKind::Drag(_)
-    );
-    if button_event && !event.modifiers.is_empty() {
-        tracker.reset();
-        return ClickOutcome::None;
-    }
-    tracker.handle(event, target_at)
-}
 
 /// Whether `event` can start, cancel or finish a click; other events need no hit-testing.
 pub(crate) fn is_left_button(event: MouseEvent) -> bool {
@@ -68,7 +50,7 @@ pub(crate) enum ListPointerAction<A> {
     Wheel(isize),
     /// A completed plain click.
     Click(ListTarget<A>),
-    /// A press landed on a target; nothing to do yet, but the event is ours.
+    /// The event belongs to this list, but did not complete a click.
     Pressed,
     Ignored,
 }
@@ -76,16 +58,18 @@ pub(crate) enum ListPointerAction<A> {
 /// Geometry a list view recorded during its last render, plus the in-flight click.
 pub(crate) struct ListPointer<A> {
     list_area: Cell<Rect>,
+    wheel_area: Cell<Option<Rect>>,
     hint_area: Cell<Rect>,
-    tracker: ClickTracker<ListTarget<A>>,
+    click: PlainClick<ListTarget<A>>,
 }
 
 impl<A> Default for ListPointer<A> {
     fn default() -> Self {
         Self {
             list_area: Cell::default(),
+            wheel_area: Cell::default(),
             hint_area: Cell::default(),
-            tracker: ClickTracker::default(),
+            click: PlainClick::default(),
         }
     }
 }
@@ -94,6 +78,10 @@ impl<A: Copy + PartialEq> ListPointer<A> {
     /// Remember the area handed to the row renderer (also the wheel target).
     pub(crate) fn record_list(&self, area: Rect) {
         self.list_area.set(area);
+    }
+
+    pub(crate) fn record_wheel_area(&self, area: Rect) {
+        self.wheel_area.set(Some(area));
     }
 
     /// Remember the area the footer hint lines were painted into.
@@ -105,6 +93,7 @@ impl<A: Copy + PartialEq> ListPointer<A> {
         self.list_area.get()
     }
 
+    #[cfg(test)]
     pub(crate) fn hint_area(&self) -> Rect {
         self.hint_area.get()
     }
@@ -115,22 +104,27 @@ impl<A: Copy + PartialEq> ListPointer<A> {
         event: MouseEvent,
         targets: impl FnOnce(Rect, Rect) -> (Vec<RowHit>, Vec<(A, Rect)>),
     ) -> ListPointerAction<A> {
-        if let Some(delta) = wheel_step(event, self.list_area.get()) {
+        let wheel_area = self
+            .wheel_area
+            .get()
+            .unwrap_or_else(|| self.list_area.get());
+        if let Some(delta) = wheel_step(event, wheel_area) {
+            self.click.reset();
             return ListPointerAction::Wheel(delta);
         }
         if !is_left_button(event) {
             return ListPointerAction::Ignored;
         }
         let (rows, hints) = targets(self.list_area.get(), self.hint_area.get());
-        let outcome = plain_click(&mut self.tracker, event, |column, row| {
+        let outcome = self.click.handle(event, |column, row| {
             row_at(&rows, column, row)
                 .map(ListTarget::Row)
                 .or_else(|| segment_at(&hints, column, row).map(ListTarget::Hint))
         });
         match outcome {
-            ClickOutcome::Pressed(_) => ListPointerAction::Pressed,
-            ClickOutcome::Clicked(target) => ListPointerAction::Click(target),
-            ClickOutcome::None => ListPointerAction::Ignored,
+            PointerOutcome::Consumed => ListPointerAction::Pressed,
+            PointerOutcome::Clicked(target) => ListPointerAction::Click(target),
+            PointerOutcome::Ignored => ListPointerAction::Ignored,
         }
     }
 }
@@ -324,22 +318,30 @@ mod tests {
 
     #[test]
     fn modified_press_is_not_a_click() {
-        let mut tracker = ClickTracker::default();
-        let target = |_c: u16, _r: u16| Some(1usize);
+        let mut pointer = ListPointer::<()>::default();
+        let targets = |_, _| {
+            (
+                vec![RowHit {
+                    index: 1,
+                    area: Rect::new(1, 1, 1, 1),
+                }],
+                Vec::new(),
+            )
+        };
         let down = mouse(
             MouseEventKind::Down(MouseButton::Left),
             1,
             1,
             KeyModifiers::CONTROL,
         );
-        assert_eq!(plain_click(&mut tracker, down, target), ClickOutcome::None);
+        assert_eq!(pointer.handle(down, targets), ListPointerAction::Ignored);
         let up = mouse(
             MouseEventKind::Up(MouseButton::Left),
             1,
             1,
             KeyModifiers::NONE,
         );
-        assert_eq!(plain_click(&mut tracker, up, target), ClickOutcome::None);
+        assert_eq!(pointer.handle(up, targets), ListPointerAction::Ignored);
     }
 
     #[test]
