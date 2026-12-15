@@ -89,6 +89,7 @@ mod config_panel;
 mod empty_state_policy;
 mod hook_status;
 mod mcp_server_elicitation;
+pub(crate) mod mouse_hits;
 mod multi_select_picker;
 pub(crate) use multi_select_picker::MultiSelectItem;
 pub(crate) use multi_select_picker::MultiSelectPicker;

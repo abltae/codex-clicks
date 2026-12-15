@@ -49,6 +49,13 @@ pub(crate) trait BottomPaneView: Renderable {
     /// scheduled after this call.
     fn handle_key_event(&mut self, _key_event: KeyEvent) {}
 
+    /// Handle a mouse event in absolute screen coordinates while the view is active.
+    /// Views hit-test against the area they last rendered into. Returns whether the
+    /// event was consumed; consumed events schedule a redraw.
+    fn handle_mouse(&mut self, _event: crossterm::event::MouseEvent) -> bool {
+        false
+    }
+
     /// Handle a configured action while preserving the physical key that triggered it.
     fn handle_key_event_with_activation_key(
         &mut self,

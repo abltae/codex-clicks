@@ -18,6 +18,7 @@ use crate::render::RectExt as _;
 use crate::style::accent_style;
 use crate::style::user_message_style;
 
+use super::mouse_hits::RowHit;
 use super::scroll_state::ScrollState;
 use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_row_layout::build_full_line;
@@ -389,6 +390,7 @@ pub(crate) struct RenderedRows {
     pub(crate) has_below: bool,
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_rows_inner(
     area: Rect,
     buf: &mut Buffer,
@@ -397,6 +399,7 @@ fn render_rows_inner(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+    mut hits: Option<&mut Vec<RowHit>>,
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -458,6 +461,7 @@ fn render_rows_inner(
 
         // Render the wrapped lines.
         let mut rendered_item = false;
+        let row_top = cur_y;
         for line in wrapped {
             if cur_y >= area.y + area.height {
                 break;
@@ -477,6 +481,12 @@ fn render_rows_inner(
         }
         if rendered_item {
             rendered_items += 1;
+            if let Some(hits) = hits.as_deref_mut() {
+                hits.push(RowHit {
+                    index: i,
+                    area: Rect::new(area.x, row_top, area.width, cur_y - row_top),
+                });
+            }
         }
     }
 
@@ -532,6 +542,7 @@ pub(crate) fn render_rows(
         max_results,
         empty_message,
         ColumnWidthConfig::default(),
+        /*hits*/ None,
     )
     .lines
 }
@@ -559,6 +570,7 @@ pub(crate) fn render_rows_with_col_width_mode(
         max_results,
         empty_message,
         column_width,
+        /*hits*/ None,
     )
 }
 
@@ -573,6 +585,29 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
     max_results: usize,
     empty_message: &str,
     column_width: ColumnWidthConfig,
+) -> RenderedRows {
+    render_rows_single_line_inner(
+        area,
+        buf,
+        rows_all,
+        state,
+        max_results,
+        empty_message,
+        column_width,
+        /*hits*/ None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_rows_single_line_inner(
+    area: Rect,
+    buf: &mut Buffer,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    empty_message: &str,
+    column_width: ColumnWidthConfig,
+    mut hits: Option<&mut Vec<RowHit>>,
 ) -> RenderedRows {
     if rows_all.is_empty() {
         if area.height > 0 {
@@ -643,6 +678,12 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
             },
             buf,
         );
+        if let Some(hits) = hits.as_deref_mut() {
+            hits.push(RowHit {
+                index: i,
+                area: Rect::new(area.x, cur_y, area.width, 1),
+            });
+        }
         cur_y = cur_y.saturating_add(1);
         rendered_lines = rendered_lines.saturating_add(1);
     }
@@ -653,6 +694,69 @@ pub(crate) fn render_rows_single_line_with_col_width_mode(
         has_above: start_idx > 0,
         has_below: start_idx + usize::from(rendered_lines) < rows_all.len(),
     }
+}
+
+/// Screen rectangles of the rows `render_rows_with_col_width_mode` paints for the same inputs.
+/// Re-runs layout into a scratch buffer, so pass exactly the arguments used to render.
+pub(crate) fn row_hits_with_col_width_mode(
+    area: Rect,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    column_width: ColumnWidthConfig,
+) -> Vec<RowHit> {
+    let mut hits = Vec::new();
+    let mut scratch = Buffer::empty(area);
+    render_rows_inner(
+        area,
+        &mut scratch,
+        rows_all,
+        state,
+        max_results,
+        "",
+        column_width,
+        Some(&mut hits),
+    );
+    hits
+}
+
+/// Screen rectangles of the rows `render_rows` paints for the same inputs.
+pub(crate) fn row_hits(
+    area: Rect,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+) -> Vec<RowHit> {
+    row_hits_with_col_width_mode(
+        area,
+        rows_all,
+        state,
+        max_results,
+        ColumnWidthConfig::default(),
+    )
+}
+
+/// Screen rectangles of the rows `render_rows_single_line_with_col_width_mode` paints.
+pub(crate) fn row_hits_single_line_with_col_width_mode(
+    area: Rect,
+    rows_all: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+    column_width: ColumnWidthConfig,
+) -> Vec<RowHit> {
+    let mut hits = Vec::new();
+    let mut scratch = Buffer::empty(area);
+    render_rows_single_line_inner(
+        area,
+        &mut scratch,
+        rows_all,
+        state,
+        max_results,
+        "",
+        column_width,
+        Some(&mut hits),
+    );
+    hits
 }
 
 /// Compute the number of terminal rows required to render up to `max_results`
