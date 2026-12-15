@@ -16,6 +16,6 @@ expression: "render_lines(&view, 84)"
   [ ] current-dir   Current working directory                                       
   [ ] thread-name   Current thread name (omitted when unnamed)                      
   [ ] git-branch    Current Git branch (omitted when unavailable)                   
-↓                                                                                   
+↓ 17 more                                                                           
   [ ! ] Action Required | my-project | Working | thread title                       
   space toggle · ←/→ reorder · enter save · esc cancel

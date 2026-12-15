@@ -15,6 +15,6 @@ expression: status_line_popup_snapshot(&mut chat)
   [ ] model-with-reasoning  Current model name with reasoning level
   [ ] reasoning             Current reasoning level
   [ ] current-dir           Current working directory
-↓
+↓ 27 more
   monthly 65% left · weekly 50% left
   space toggle · ←/→ reorder · enter save · esc cancel

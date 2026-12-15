@@ -16,6 +16,6 @@ expression: "render_lines(&view, 72)"
   [ ] model-with-reasoning  Current model name with reasoning level     
   [ ] reasoning             Current reasoning level                     
   [ ] project-name          Project name (omitted when unavailable)     
-↓                                                                       
+↓ 27 more                                                               
   gpt-5-codex · ~/codex-rs · jif/statusline-preview                     
   space toggle · ←/→ reorder · enter save · esc cancel

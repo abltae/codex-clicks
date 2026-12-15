@@ -15,6 +15,6 @@ expression: status_line_popup_snapshot(&mut chat)
   [ ] reasoning             Current reasoning level
   [ ] current-dir           Current working directory
   [ ] project-name          Project name (omitted when unavailable)
-↓
+↓ 27 more
   Workspace maintenance starts at 5pm
   space toggle · ←/→ reorder · enter save · esc cancel

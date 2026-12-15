@@ -15,6 +15,6 @@ expression: status_line_popup_snapshot(&mut chat)
   [x] profile              Config profile selected with --profile (omitted when unset)
   [x] provider             Model provider for the active thread
   [ ] model                Current model name
-↓
+↓ 27 more
   my-project · feat/awesome-feature · thread title · profile: <name> · provider: <id>
   space toggle · ←/→ reorder · enter save · esc cancel
