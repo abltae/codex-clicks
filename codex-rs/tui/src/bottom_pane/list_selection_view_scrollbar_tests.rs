@@ -135,8 +135,8 @@ fn short_lists_never_show_the_bar() {
     let fresh = render(&view);
     let area = rows_area(&view);
     assert!(!view.handle_mouse(mouse(MouseEventKind::Moved, area.x + 3, area.y)));
-    assert!(!click(&mut view, area.right() - 1, area.y));
     assert_eq!(render(&view), fresh);
+    assert!(click(&mut view, area.right() - 1, area.y));
 }
 
 #[test]

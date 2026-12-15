@@ -106,29 +106,31 @@ fn renders_counts_in_overflow_spacer_rows() {
     let middle = lines(&render(&view));
     insta::assert_snapshot!(format!("top:\n{first}\n\nmiddle:\n{middle}"), @"
     top:
-
       Pick
 
-      1. Item 0 (disabled)
-    › 2. Item 1
-      3. Item 2
-      4. Item 3
-      5. Item 4
-      6. Item 5
-      7. Item 6
-    ↓ 13 more
+
+          Item 0
+    › 1. Item 1
+      2. Item 2
+      3. Item 3
+      4. Item 4
+      5. Item 5
+      6. Item 6
+      7. Item 7
+    ↓ 12 more
 
     middle:
-
       Pick
-    ↑ 5 more
-      6. Item 5
-      7. Item 6
-      8. Item 7
-      9. Item 8
-      10. Item 9
-      11. Item 10
-    › 12. Item 11
+
+    ↑ 4 more
+      4. Item 4
+      5. Item 5
+      6. Item 6
+      7. Item 7
+      8. Item 8
+      9. Item 9
+          Item 10
+    ›     Item 11
     ↓ 8 more
     ");
 }
@@ -149,7 +151,8 @@ fn clicking_indicators_jumps_without_accepting() {
 
         let buf = render(&view);
         assert_eq!(find(&buf, "↓ "), None);
-        assert!(lines(&buf).contains("› 19. Item 18"), "{}", lines(&buf));
+        let item = find(&buf, "Item 18").expect("selected row");
+        assert_eq!(buf[(AREA.x, item.1)].symbol(), "›");
         let above = find(&buf, "↑ ").expect("above indicator");
         assert!(click(&mut view, above));
         assert_eq!(view.selected_actual_idx(), Some(1));
@@ -205,7 +208,7 @@ fn short_lists_have_no_indicators_to_click() {
     let buf = render(&view);
     assert!(!lines(&buf).contains("more"), "{}", lines(&buf));
     // Clicking the empty spacer row below the list does nothing.
-    let last_row = find(&buf, "4. Item 3").expect("last row");
+    let last_row = find(&buf, "Item 3").expect("last row");
     assert!(!click(&mut view, (AREA.x, last_row.1 + 1)));
     assert_eq!(view.selected_actual_idx(), Some(1));
 }

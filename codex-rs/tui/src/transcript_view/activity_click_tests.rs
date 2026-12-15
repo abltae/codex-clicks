@@ -9,6 +9,7 @@ use crate::history_cell::PlainHistoryCell;
 use codex_app_server_protocol::CommandExecutionSource;
 use crossterm::event::KeyModifiers;
 use pretty_assertions::assert_eq;
+use unicode_width::UnicodeWidthStr;
 
 const AREA: Rect = Rect {
     x: 0,
@@ -138,12 +139,8 @@ fn rapid_clicks_each_toggle_instead_of_selecting_a_word() {
 fn dragging_from_a_tool_result_selects_text_without_toggling() {
     let (mut view, cells, painted) = tool_transcript();
     let row = row_of(&painted, "seq 20");
-    let column = painted
-        .lines()
-        .nth(row.into())
-        .unwrap()
-        .find("seq")
-        .unwrap() as u16;
+    let line = painted.lines().nth(row.into()).unwrap();
+    let column = line[..line.find("seq").unwrap()].width() as u16;
     view.handle_mouse(
         event(
             MouseEventKind::Down(MouseButton::Left),

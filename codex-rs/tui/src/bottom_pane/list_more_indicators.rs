@@ -140,7 +140,8 @@ pub(crate) fn render_rows_with_indicators(
         options,
     );
     for (_, area, text) in indicator_lines(areas, rows_all, &row_hits, rendered, options) {
-        Line::from(text).dim().render(area, buf);
+        let accent = crate::style::accent_color_on(Some(buf[(area.x, area.y)].bg));
+        Line::from(text).fg(accent).dim().render(area, buf);
     }
     rendered
 }

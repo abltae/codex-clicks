@@ -493,7 +493,10 @@ async fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bound
         .unwrap() as u16;
     assert!(!app.chat_widget.has_active_modal());
     assert!(!app.chat_widget.no_modal_or_popup_active());
-    for kind in [MouseEventKind::ScrollUp, MouseEventKind::ScrollDown] {
+    for (kind, selected) in [
+        (MouseEventKind::ScrollUp, "› /model"),
+        (MouseEventKind::ScrollDown, "› /memories"),
+    ] {
         app.handle_tui_event(
             &mut tui,
             &mut server,
@@ -501,7 +504,12 @@ async fn plan_menu_allows_transcript_selection_and_copy_but_respects_popup_bound
         )
         .await?;
         app.render_owned_transcript(&mut tui, size)?;
-        assert_eq!(screen(&tui), popup);
+        let after = screen(&tui);
+        assert!(after.contains(selected));
+        assert_eq!(
+            after.lines().take(popup_row.into()).collect::<Vec<_>>(),
+            popup.lines().take(popup_row.into()).collect::<Vec<_>>(),
+        );
         assert!(app.transcript_view.is_following());
     }
     tui.set_owned_screen(/*owned*/ false)?;
