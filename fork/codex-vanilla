@@ -1,0 +1,11 @@
+#!/bin/bash
+# codex-vanilla -- run OpenAI's official Codex binary, bypassing the fork.
+OFFICIAL_BIN=${CODEX_HOME:-$HOME/.codex}/packages/standalone/current/bin/codex
+if [[ -x $OFFICIAL_BIN ]]; then
+	exec "$OFFICIAL_BIN" "$@"
+fi
+if [[ -x $HOME/.local/bin/codex ]]; then
+	exec "$HOME/.local/bin/codex" "$@"
+fi
+echo "codex-vanilla: official codex not found at $OFFICIAL_BIN" >&2
+exit 127

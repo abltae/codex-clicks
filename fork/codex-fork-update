@@ -1,0 +1,767 @@
+#!/bin/bash
+# codex-fork-update -- rebase the mouse-click fork onto an upstream Codex
+# release, build it, test it, and install it under ~/.codex-fork.
+#
+# Usage: codex-fork-update [--latest | --tag rust-vX.Y.Z] [--force]
+#                          [--auto-resolve] [--dry-run] [--status]
+#
+#   (default)       target = version in OpenAI's auto-update-version file
+#   --latest        target = newest stable rust-vX.Y.Z tag on upstream
+#   --tag TAG       target = TAG (rust-vX.Y.Z)
+#   --force         rebuild/reinstall even if already up to date
+#   --auto-resolve  on rebase conflicts, ask Claude Code (headless) to resolve
+#                   them; the result is only accepted if build + tests pass
+#   --dry-run       print the plan; change nothing (no fetch, no lock)
+#   --status        print the recorded state and exit
+#
+# Environment (all optional):
+#   CODEX_FORK_REPO       main fork checkout     (~/Documents/codex-fork)
+#   CODEX_FORK_BUILD_WT   dedicated build worktree (~/Documents/codex-fork-wt/_release)
+#   CODEX_FORK_HOME       install root            (~/.codex-fork)
+#   CODEX_FORK_BRANCH     patch branch            (clicks)
+#   CODEX_FORK_UPSTREAM   upstream remote name    (upstream)
+#   CODEX_HOME            official Codex home     (~/.codex)
+#   FORK_TEST_PACKAGE     crate to test           (codex-tui)
+#   FORK_TEST_FILTER      test name filter        (mouse)
+#   FORK_CARGO_TARGET_DIR cargo target dir        (<build wt>/codex-rs/target)
+#   FORK_CARGO_JOBS       cargo -j value          (cargo default)
+#   FORK_KEEP_RELEASES    releases to keep        (3)
+#   FORK_CLAUDE_BIN       claude executable       (claude on PATH)
+#   FORK_CLAUDE_MODEL     model for --auto-resolve (claude default)
+#   FORK_RESOLVE_ROUNDS   max conflict rounds     (25)
+#   CODEX_FORK_AUTO_RESOLVE=1  imply --auto-resolve (also for launcher-started runs)
+#
+# Exit codes: 0 ok/up to date, 1 failure, 2 usage, 3 rebase conflict,
+#             4 another update is running.
+
+set -u -o pipefail
+
+PROG=codex-fork-update
+FORK_REPO=${CODEX_FORK_REPO:-$HOME/Documents/codex-fork}
+BUILD_WT=${CODEX_FORK_BUILD_WT:-$HOME/Documents/codex-fork-wt/_release}
+FORK_HOME=${CODEX_FORK_HOME:-$HOME/.codex-fork}
+BRANCH=${CODEX_FORK_BRANCH:-clicks}
+UPSTREAM=${CODEX_FORK_UPSTREAM:-upstream}
+OFFICIAL_DIR=${CODEX_HOME:-$HOME/.codex}/packages/standalone
+TEST_PACKAGE=${FORK_TEST_PACKAGE:-codex-tui}
+TEST_FILTER=${FORK_TEST_FILTER:-mouse}
+KEEP=${FORK_KEEP_RELEASES:-3}
+CLAUDE_BIN=${FORK_CLAUDE_BIN:-claude}
+RESOLVE_ROUNDS=${FORK_RESOLVE_ROUNDS:-25}
+
+STATE=$FORK_HOME/state
+LOCK=$FORK_HOME/update.lock
+LOG_DIR=$FORK_HOME/logs
+
+MODE=default
+TARGET_TAG=""
+FORCE=0
+AUTO_RESOLVE=0
+DRY_RUN=0
+FROM_LAUNCHER=0
+LOG=""
+HAVE_LOCK=0
+KEEP_BRANCH_ON_FAIL=0
+CARGO_STAMPED=0
+REBASING=0
+NEW_BRANCH=""
+
+usage() {
+	sed -n '2,/^$/s/^# \{0,1\}//p' "$0"
+	exit "${1:-0}"
+}
+
+log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
+die_usage() {
+	echo "$PROG: $*" >&2
+	exit 2
+}
+
+# ---------------------------------------------------------------------------
+# State file: simple key=value lines, rewritten atomically.
+# ---------------------------------------------------------------------------
+state_get() {
+	[[ -r $STATE ]] || return 0
+	local k v
+	while IFS='=' read -r k v || [[ -n $k ]]; do
+		[[ $k == "$1" ]] && printf '%s\n' "$v"
+	done <"$STATE" | tail -n 1
+}
+
+# state_set key value [key value ...]
+state_set() {
+	[[ $DRY_RUN == 1 ]] && return 0
+	mkdir -p "$FORK_HOME" || return 1
+	local tmp=$STATE.tmp.$$ k v i skip
+	: >"$tmp" || return 1
+	if [[ -r $STATE ]]; then
+		while IFS='=' read -r k v || [[ -n $k ]]; do
+			[[ -z $k ]] && continue
+			skip=0
+			i=1
+			while ((i <= $#)); do
+				if [[ $k == "${!i}" ]]; then skip=1; fi
+				i=$((i + 2))
+			done
+			((skip)) || printf '%s=%s\n' "$k" "$v" >>"$tmp"
+		done <"$STATE"
+	fi
+	while (($# >= 2)); do
+		printf '%s=%s\n' "$1" "${2//$'\n'/ }" >>"$tmp"
+		shift 2
+	done
+	mv -f "$tmp" "$STATE"
+}
+
+# ---------------------------------------------------------------------------
+# Version helpers
+# ---------------------------------------------------------------------------
+# ver_gt A B: true when X.Y.Z version A > B.
+ver_gt() {
+	local a1 a2 a3 b1 b2 b3
+	IFS=. read -r a1 a2 a3 <<<"$1"
+	IFS=. read -r b1 b2 b3 <<<"$2"
+	((10#${a1:-0} != 10#${b1:-0})) && { ((10#${a1:-0} > 10#${b1:-0})); return; }
+	((10#${a2:-0} != 10#${b2:-0})) && { ((10#${a2:-0} > 10#${b2:-0})); return; }
+	((10#${a3:-0} > 10#${b3:-0}))
+}
+
+is_stable_tag() { [[ $1 =~ ^rust-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+tag_version() { printf '%s\n' "${1#rust-v}"; }
+
+official_version() {
+	local v=""
+	[[ -r $OFFICIAL_DIR/auto-update-version ]] || return 1
+	IFS= read -r v <"$OFFICIAL_DIR/auto-update-version" || [[ -n $v ]] || return 1
+	v=${v%-*-apple-darwin}
+	v=${v%-*-linux-*}
+	printf '%s\n' "$v"
+}
+
+installed_version() {
+	local v
+	v=$(state_get last_good_version)
+	if [[ -z $v && -L $FORK_HOME/current ]]; then
+		v=$(readlink "$FORK_HOME/current")
+		v=${v##*/}
+		v=${v%%-*}
+	fi
+	printf '%s\n' "$v"
+}
+
+# Newest stable rust-vX.Y.Z from a list of tag names on stdin.
+newest_stable() {
+	grep -E '^rust-v[0-9]+\.[0-9]+\.[0-9]+$' | sed 's/^rust-v//' |
+		sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^/rust-v/'
+}
+
+g() { git -C "$FORK_REPO" "$@"; }
+gb() { git -C "$BUILD_WT" "$@"; }
+
+# ---------------------------------------------------------------------------
+# --status
+# ---------------------------------------------------------------------------
+print_status() {
+	echo "codex-fork status"
+	echo "  install root:      $FORK_HOME"
+	if [[ -L $FORK_HOME/current ]]; then
+		echo "  current ->         $(readlink "$FORK_HOME/current")"
+	else
+		echo "  current:           (not installed)"
+	fi
+	echo "  official version:  $(official_version 2>/dev/null || echo '?')"
+	if [[ -r $STATE ]]; then
+		echo "  state ($STATE):"
+		sed 's/^/    /' "$STATE"
+		local at
+		for at in last_attempt_at last_good_at; do
+			local t
+			t=$(state_get "$at")
+			[[ $t =~ ^[0-9]+$ ]] && echo "    ($at = $(date -r "$t" '+%Y-%m-%d %H:%M:%S'))"
+		done
+	else
+		echo "  state:             (none yet)"
+	fi
+	if [[ -r $LOCK/pid ]] && kill -0 "$(cat "$LOCK/pid")" 2>/dev/null; then
+		echo "  update running:    pid $(cat "$LOCK/pid")"
+	else
+		echo "  update running:    no"
+	fi
+	if [[ -d $FORK_HOME/releases ]]; then
+		echo "  releases:"
+		ls -1 "$FORK_HOME/releases" | grep -v '^\.' | sed 's/^/    /'
+	fi
+	local last
+	last=$(state_get last_log)
+	[[ -n $last ]] && echo "  last log:          $last"
+	return 0
+}
+
+# ---------------------------------------------------------------------------
+# Lock (mkdir is atomic); stale locks are detected via the recorded pid.
+# ---------------------------------------------------------------------------
+acquire_lock() {
+	mkdir -p "$FORK_HOME"
+	local tries=0 pid
+	while ! mkdir "$LOCK" 2>/dev/null; do
+		pid=$(cat "$LOCK/pid" 2>/dev/null)
+		if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+			echo "$PROG: another update is running (pid $pid)" >&2
+			exit 4
+		fi
+		tries=$((tries + 1))
+		if ((tries > 3)); then
+			echo "$PROG: cannot acquire lock $LOCK" >&2
+			exit 4
+		fi
+		# Stale (dead pid, or pid file not written yet by a racing peer:
+		# give that peer a moment before declaring it stale).
+		[[ -z $pid ]] && sleep 1 && [[ -n $(cat "$LOCK/pid" 2>/dev/null) ]] && continue
+		echo "$PROG: removing stale lock (pid ${pid:-?})" >&2
+		rm -rf "$LOCK"
+	done
+	echo $$ >"$LOCK/pid"
+	HAVE_LOCK=1
+}
+
+release_lock() {
+	if ((HAVE_LOCK)) && [[ $(cat "$LOCK/pid" 2>/dev/null) == "$$" ]]; then
+		rm -rf "$LOCK"
+	fi
+	HAVE_LOCK=0
+}
+
+# ---------------------------------------------------------------------------
+# Cleanup / failure
+# ---------------------------------------------------------------------------
+restore_cargo_files() {
+	if ((CARGO_STAMPED)); then
+		gb checkout -q -- codex-rs/Cargo.toml codex-rs/Cargo.lock 2>/dev/null
+		CARGO_STAMPED=0
+	fi
+}
+
+cleanup() {
+	restore_cargo_files
+	if ((REBASING)); then
+		gb rebase --abort >/dev/null 2>&1
+		REBASING=0
+	fi
+	release_lock
+}
+trap cleanup EXIT
+trap 'log "interrupted"; fail "interrupted by signal" 130' INT TERM HUP
+
+# fail MESSAGE [EXIT_CODE] [RESULT]
+fail() {
+	local msg=$1 code=${2:-1} result=${3:-failed}
+	log "FAILED: $msg"
+	restore_cargo_files
+	if ((REBASING)); then
+		gb rebase --abort >/dev/null 2>&1
+		REBASING=0
+	fi
+	if [[ -n $NEW_BRANCH ]] && [[ -d $BUILD_WT ]]; then
+		gb checkout -q --detach 2>/dev/null
+		if ((KEEP_BRANCH_ON_FAIL)); then
+			log "kept rebased branch $NEW_BRANCH for inspection ($BRANCH itself is unchanged)"
+		else
+			gb branch -D "$NEW_BRANCH" >/dev/null 2>&1
+		fi
+	fi
+	state_set last_result "$result" last_error "$msg" last_log "$LOG" \
+		last_finished_at "$(date +%s)"
+	log "~/.codex-fork/current was left untouched. Log: $LOG"
+	exit "$code"
+}
+
+# ---------------------------------------------------------------------------
+# Args
+# ---------------------------------------------------------------------------
+while (($#)); do
+	case $1 in
+	--latest) MODE=latest ;;
+	--tag)
+		shift
+		[[ $# -gt 0 ]] || die_usage "--tag needs a value"
+		MODE=tag
+		TARGET_TAG=$1
+		;;
+	--tag=*)
+		MODE=tag
+		TARGET_TAG=${1#--tag=}
+		;;
+	--force) FORCE=1 ;;
+	--auto-resolve) AUTO_RESOLVE=1 ;;
+	--dry-run | -n) DRY_RUN=1 ;;
+	--status)
+		print_status
+		exit 0
+		;;
+	--from-launcher) FROM_LAUNCHER=1 ;;
+	-h | --help) usage 0 ;;
+	*) die_usage "unknown argument: $1 (see --help)" ;;
+	esac
+	shift
+done
+
+[[ ${CODEX_FORK_AUTO_RESOLVE:-} == 1 ]] && AUTO_RESOLVE=1
+# Background runs started by the launcher yield CPU to the interactive session.
+((FROM_LAUNCHER)) && renice -n 10 -p $$ >/dev/null 2>&1
+
+if [[ $MODE == tag ]]; then
+	[[ $TARGET_TAG == rust-v* ]] || TARGET_TAG=rust-v$TARGET_TAG
+	is_stable_tag "$TARGET_TAG" || die_usage "--tag must look like rust-vX.Y.Z (got $TARGET_TAG)"
+fi
+
+[[ -d $FORK_REPO/.git || -f $FORK_REPO/.git ]] || {
+	echo "$PROG: fork repo not found at $FORK_REPO" >&2
+	exit 1
+}
+
+# ---------------------------------------------------------------------------
+# Lock + logging (real runs only)
+# ---------------------------------------------------------------------------
+if ((!DRY_RUN)); then
+	acquire_lock
+	mkdir -p "$LOG_DIR"
+	LOG=$LOG_DIR/update-$(date +%Y%m%d-%H%M%S)-$$.log
+	if ((FROM_LAUNCHER)) || [[ ! -t 1 ]]; then
+		exec >>"$LOG" 2>&1
+	else
+		exec > >(tee -a "$LOG") 2>&1
+	fi
+	log "$PROG starting (pid $$) args: mode=$MODE tag=$TARGET_TAG force=$FORCE auto_resolve=$AUTO_RESOLVE"
+	# Keep the 30 newest update logs.
+	ls -1t "$LOG_DIR"/update-*.log 2>/dev/null | tail -n +31 | while IFS= read -r f; do rm -f "$f"; done
+fi
+
+# ---------------------------------------------------------------------------
+# Resolve target
+# ---------------------------------------------------------------------------
+if ((DRY_RUN)); then
+	log "dry run: not fetching; tags not present locally are checked with git ls-remote"
+else
+	log "fetching $UPSTREAM tags"
+	g fetch --quiet "$UPSTREAM" --tags || fail "git fetch $UPSTREAM --tags failed"
+fi
+
+case $MODE in
+default)
+	OV=$(official_version) || fail "cannot read $OFFICIAL_DIR/auto-update-version (use --latest or --tag)"
+	TARGET_TAG=rust-v$OV
+	is_stable_tag "$TARGET_TAG" ||
+		fail "official version '$OV' is not a stable release; use --tag rust-vX.Y.Z to override"
+	;;
+latest)
+	if ((DRY_RUN)); then
+		TARGET_TAG=$(g ls-remote --tags --refs "$UPSTREAM" 'rust-v*' | sed 's#.*refs/tags/##' | newest_stable)
+	else
+		TARGET_TAG=$(g tag -l 'rust-v*' | newest_stable)
+	fi
+	[[ -n $TARGET_TAG ]] || fail "could not determine latest stable tag"
+	;;
+esac
+TARGET_VER=$(tag_version "$TARGET_TAG")
+
+if ! g rev-parse -q --verify "refs/tags/$TARGET_TAG^{commit}" >/dev/null; then
+	if ((DRY_RUN)); then
+		if [[ -n $(g ls-remote --tags --refs "$UPSTREAM" "refs/tags/$TARGET_TAG") ]]; then
+			log "target tag $TARGET_TAG exists upstream (not fetched yet; a real run fetches it)"
+		else
+			fail "tag $TARGET_TAG not found locally or on $UPSTREAM"
+		fi
+	else
+		fail "tag $TARGET_TAG not found after fetch"
+	fi
+fi
+
+# ---------------------------------------------------------------------------
+# Resolve base
+# ---------------------------------------------------------------------------
+BRANCH_SHA=$(g rev-parse -q --verify "refs/heads/$BRANCH^{commit}") || fail "branch $BRANCH not found in $FORK_REPO"
+
+BASE_TAG=$(g show "$BRANCH:fork/BASE_TAG" 2>/dev/null | head -n 1 | tr -d '[:space:]')
+BASE_SRC="fork/BASE_TAG on $BRANCH"
+if [[ -z $BASE_TAG ]] || ! is_stable_tag "$BASE_TAG" ||
+	! g rev-parse -q --verify "refs/tags/$BASE_TAG^{commit}" >/dev/null ||
+	! g merge-base --is-ancestor "$BASE_TAG" "$BRANCH_SHA"; then
+	[[ -n $BASE_TAG ]] && log "ignoring fork/BASE_TAG='$BASE_TAG' (not a tag that $BRANCH is based on)"
+	BASE_TAG=$(g describe --tags --abbrev=0 --match 'rust-v[0-9]*' --exclude 'rust-v*-*' "$BRANCH_SHA" 2>/dev/null)
+	BASE_SRC="git describe"
+fi
+[[ -n $BASE_TAG ]] || fail "cannot determine the base tag of $BRANCH"
+BASE_VER=$(tag_version "$BASE_TAG")
+
+INSTALLED_VER=$(installed_version)
+LAST_GOOD_COMMIT=$(state_get last_good_commit)
+FORK_COMMITS=$(g rev-list --count "$BASE_TAG..$BRANCH_SHA")
+
+log "fork repo:         $FORK_REPO ($BRANCH @ ${BRANCH_SHA:0:10}, $FORK_COMMITS commits on top of base)"
+log "base tag:          $BASE_TAG (from $BASE_SRC)"
+log "target tag:        $TARGET_TAG (mode: $MODE)"
+log "installed fork:    ${INSTALLED_VER:-none}${LAST_GOOD_COMMIT:+ (built from ${LAST_GOOD_COMMIT:0:10})}"
+
+NEED_REBASE=1
+[[ $BASE_TAG == "$TARGET_TAG" ]] && NEED_REBASE=0
+
+if ((NEED_REBASE == 0)) && [[ $INSTALLED_VER == "$TARGET_VER" ]] &&
+	[[ -x $FORK_HOME/current/codex ]] && ((FORCE == 0)); then
+	if [[ -z $LAST_GOOD_COMMIT || $LAST_GOOD_COMMIT == "$BRANCH_SHA" ]]; then
+		log "already up to date ($TARGET_TAG)"
+		((DRY_RUN)) || state_set last_check_at "$(date +%s)"
+		exit 0
+	fi
+	log "$BRANCH has new commits since the installed build -> rebuilding"
+fi
+
+if ((NEED_REBASE)) && [[ $MODE == default ]] && ver_gt "$BASE_VER" "$TARGET_VER"; then
+	# e.g. the fork was moved ahead with --latest before OpenAI's updater caught up.
+	if ((FORCE == 0)); then
+		log "base $BASE_TAG is newer than the official $TARGET_TAG; nothing to do (use --tag to downgrade)"
+		exit 0
+	fi
+	log "base $BASE_TAG is newer than the official $TARGET_TAG; --force rebuilds $BASE_TAG"
+	TARGET_TAG=$BASE_TAG
+	TARGET_VER=$BASE_VER
+	NEED_REBASE=0
+fi
+
+NEW_BRANCH_NAME=$BRANCH-$TARGET_VER
+REL_NAME=$TARGET_VER-clicks
+
+if ((DRY_RUN)); then
+	echo
+	echo "Plan:"
+	if ((NEED_REBASE)); then
+		echo "  1. git fetch $UPSTREAM --tags"
+		echo "  2. in $BUILD_WT: branch $NEW_BRANCH_NAME = rebase --onto $TARGET_TAG $BASE_TAG $BRANCH ($FORK_COMMITS commits)"
+		echo "     on conflict: abort$( ((AUTO_RESOLVE)) && echo ', then retry with claude -p to resolve')"
+	else
+		echo "  1. git fetch $UPSTREAM --tags"
+		echo "  2. source already on $TARGET_TAG: build $BRANCH as-is in $BUILD_WT (branch $NEW_BRANCH_NAME)"
+	fi
+	echo "  3. ensure workspace version = $TARGET_VER (stamp if needed), cargo build --release -p codex-cli --bin codex"
+	echo "  4. cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
+	echo "  5. install $FORK_HOME/releases/$REL_NAME, switch $FORK_HOME/current, keep newest $KEEP"
+	((NEED_REBASE)) && echo "  6. move $BRANCH to $NEW_BRANCH_NAME (backup: $BRANCH-backup-$BASE_VER), set fork/BASE_TAG=$TARGET_TAG"
+	echo
+	echo "(dry run: nothing changed)"
+	exit 0
+fi
+
+# ---------------------------------------------------------------------------
+# Real run
+# ---------------------------------------------------------------------------
+state_set last_attempt_version "$TARGET_VER" last_attempt_at "$(date +%s)" \
+	last_result running last_log "$LOG" last_error ""
+
+if [[ -f $HOME/.cargo/env ]]; then
+	# shellcheck disable=SC1091
+	. "$HOME/.cargo/env"
+fi
+command -v cargo >/dev/null || fail "cargo not found (source ~/.cargo/env)"
+
+# --- build worktree --------------------------------------------------------
+prepare_worktree() {
+	g worktree prune
+	if [[ -e $BUILD_WT/.git ]]; then
+		local common mine
+		common=$(cd "$(gb rev-parse --path-format=absolute --git-common-dir)" && pwd -P) ||
+			fail "$BUILD_WT is not a git worktree"
+		mine=$(cd "$(g rev-parse --path-format=absolute --git-common-dir)" && pwd -P)
+		[[ $common == "$mine" ]] || fail "$BUILD_WT belongs to a different repository ($common)"
+		# Leftovers from an interrupted run: this worktree is ours, reset it.
+		if [[ -d $(gb rev-parse --git-path rebase-merge) || -d $(gb rev-parse --git-path rebase-apply) ]]; then
+			log "aborting leftover rebase in $BUILD_WT"
+			gb rebase --abort
+		fi
+		gb reset -q --hard
+		gb checkout -q --detach "$BRANCH_SHA" || fail "cannot check out $BRANCH in $BUILD_WT"
+	else
+		[[ -e $BUILD_WT ]] && fail "$BUILD_WT exists but is not a worktree"
+		mkdir -p "$(dirname "$BUILD_WT")"
+		log "creating build worktree $BUILD_WT"
+		g worktree add -q --detach "$BUILD_WT" "$BRANCH_SHA" || fail "git worktree add failed"
+	fi
+}
+prepare_worktree
+
+if g show-ref -q --verify "refs/heads/$NEW_BRANCH_NAME"; then
+	if g worktree list --porcelain | grep -qx "branch refs/heads/$NEW_BRANCH_NAME"; then
+		gb rev-parse --abbrev-ref HEAD | grep -qx "$NEW_BRANCH_NAME" ||
+			fail "branch $NEW_BRANCH_NAME is checked out in another worktree"
+	fi
+	log "replacing existing branch $NEW_BRANCH_NAME (was $(g rev-parse --short "$NEW_BRANCH_NAME"))"
+fi
+gb checkout -q -B "$NEW_BRANCH_NAME" "$BRANCH_SHA" || fail "cannot create branch $NEW_BRANCH_NAME"
+NEW_BRANCH=$NEW_BRANCH_NAME
+
+# --- rebase ------------------------------------------------------------------
+conflict_report() {
+	local stopped
+	stopped=$(gb log -1 --format='%h %s' REBASE_HEAD 2>/dev/null)
+	log "rebase conflict while replaying: ${stopped:-?}"
+	log "conflicted files:"
+	gb diff --name-only --diff-filter=U | sed 's/^/    /'
+}
+
+resolve_with_claude() {
+	local round=0 files stopped prompt
+	command -v "$CLAUDE_BIN" >/dev/null || return 1
+	while :; do
+		round=$((round + 1))
+		((round > RESOLVE_ROUNDS)) && {
+			log "giving up after $RESOLVE_ROUNDS conflict rounds"
+			return 1
+		}
+		files=$(gb diff --name-only --diff-filter=U)
+		if [[ -n $files ]]; then
+			stopped=$(gb log -1 --format='%h %s' REBASE_HEAD 2>/dev/null)
+			prompt="You are resolving git rebase conflicts in $BUILD_WT, a fork of OpenAI's Codex CLI.
+The fork's commits (branch $BRANCH, which adds mouse-click support to the TUI in codex-rs/tui) are being
+replayed from upstream release $BASE_TAG onto upstream release $TARGET_TAG.
+The commit currently being replayed is: $stopped
+
+Conflicted files:
+$files
+
+Resolve every conflict so that BOTH the upstream changes from $TARGET_TAG AND the fork's mouse-click
+behaviour are preserved. Adapt the fork's code to upstream API changes (renamed types, moved functions,
+new fields) rather than reverting upstream code. Remove all conflict markers (<<<<<<<, =======, >>>>>>>).
+When a file is fully resolved, stage it with: git add <file>
+Do NOT run git rebase, git commit, git reset, git checkout, git stash or git push, and do not run cargo;
+the calling script continues the rebase and builds and tests the result afterwards.
+Finish with a short summary of what you changed in each file."
+			log "round $round: asking claude to resolve: $(echo "$files" | tr '\n' ' ')"
+			local model_args=()
+			[[ -n ${FORK_CLAUDE_MODEL:-} ]] && model_args=(--model "$FORK_CLAUDE_MODEL")
+			(cd "$BUILD_WT" && "$CLAUDE_BIN" -p "$prompt" \
+				${model_args[@]+"${model_args[@]}"} \
+				--permission-mode acceptEdits \
+				--permission-prompts none \
+				--no-session-persistence \
+				--output-format text \
+				--allowedTools "Read" "Edit" "Write" "Glob" "Grep" \
+				"Bash(git status *)" "Bash(git diff *)" "Bash(git add *)" \
+				"Bash(git log *)" "Bash(git show *)" "Bash(rg *)" "Bash(grep *)" \
+				--disallowedTools "Bash(git rebase *)" "Bash(git commit *)" "Bash(git reset *)" \
+				"Bash(git checkout *)" "Bash(git stash *)" "Bash(git push *)" "Bash(cargo *)" \
+				</dev/null) || log "claude exited nonzero"
+			# Verify: nothing unmerged, no markers left in the files.
+			local f bad=0
+			for f in $files; do
+				if [[ -f $BUILD_WT/$f ]] && grep -nE '^(<<<<<<<|>>>>>>>)( |$)|^=======$' "$BUILD_WT/$f" >/dev/null; then
+					log "conflict markers remain in $f"
+					bad=1
+				fi
+			done
+			((bad)) && return 1
+			if [[ -n $(gb diff --name-only --diff-filter=U) ]]; then
+				log "still unmerged after claude: $(gb diff --name-only --diff-filter=U | tr '\n' ' ')"
+				return 1
+			fi
+		fi
+		if GIT_EDITOR=true gb rebase --continue; then
+			if [[ ! -d $(gb rev-parse --git-path rebase-merge) && ! -d $(gb rev-parse --git-path rebase-apply) ]]; then
+				log "rebase completed after auto-resolution"
+				return 0
+			fi
+		else
+			if [[ -z $(gb diff --name-only --diff-filter=U) ]]; then
+				log "git rebase --continue failed without conflicts"
+				return 1
+			fi
+			conflict_report
+		fi
+	done
+}
+
+AUTO_RESOLVED=0
+if ((NEED_REBASE)); then
+	log "rebasing $FORK_COMMITS commits: --onto $TARGET_TAG $BASE_TAG"
+	REBASING=1
+	if ! GIT_EDITOR=true gb rebase -q --onto "$TARGET_TAG" "$BASE_TAG"; then
+		conflict_report
+		if ((AUTO_RESOLVE)); then
+			log "--auto-resolve: handing conflicts to claude (headless)"
+			if resolve_with_claude; then
+				AUTO_RESOLVED=1
+			else
+				fail "auto-resolution failed; rebase aborted, $BRANCH unchanged. Resolve manually: cd $FORK_REPO && git rebase --onto $TARGET_TAG $BASE_TAG $BRANCH" 3 conflict
+			fi
+		else
+			fail "rebase onto $TARGET_TAG conflicted; aborted, $BRANCH unchanged. Re-run with --auto-resolve, or resolve manually: cd $FORK_REPO && git rebase --onto $TARGET_TAG $BASE_TAG $BRANCH" 3 conflict
+		fi
+	fi
+	REBASING=0
+	KEEP_BRANCH_ON_FAIL=$AUTO_RESOLVED
+	log "rebased: $NEW_BRANCH_NAME @ $(gb rev-parse --short HEAD)"
+fi
+
+# --- build ---------------------------------------------------------------------
+CARGO_TOML=$BUILD_WT/codex-rs/Cargo.toml
+cur_ver=$(awk '/^\[workspace\.package\]/{p=1;next} /^\[/{p=0} p && /^version *=/{gsub(/[" ]/,"",$0); sub(/^version=/,""); print; exit}' "$CARGO_TOML")
+[[ -n $cur_ver ]] || fail "cannot find [workspace.package] version in $CARGO_TOML"
+CARGO_STAMPED=1 # Cargo.lock may be rewritten by cargo even without stamping
+if [[ $cur_ver != "$TARGET_VER" ]]; then
+	log "stamping workspace version $cur_ver -> $TARGET_VER"
+	awk -v ver="$TARGET_VER" '
+		/^\[workspace\.package\]/ {p=1; print; next}
+		/^\[/ {p=0}
+		p && !done && /^version *=/ {print "version = \"" ver "\""; done=1; next}
+		{print}' "$CARGO_TOML" >"$CARGO_TOML.tmp" && mv "$CARGO_TOML.tmp" "$CARGO_TOML" ||
+		fail "version stamping failed"
+else
+	log "workspace version already $TARGET_VER (release tag commit stamps it)"
+fi
+
+export CARGO_TARGET_DIR=${FORK_CARGO_TARGET_DIR:-$BUILD_WT/codex-rs/target}
+JOBS_ARGS=()
+[[ -n ${FORK_CARGO_JOBS:-} ]] && JOBS_ARGS=(-j "$FORK_CARGO_JOBS")
+
+log "cargo build --release -p codex-cli --bin codex (target dir $CARGO_TARGET_DIR)"
+(cd "$BUILD_WT/codex-rs" && cargo build --release ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"} -p codex-cli --bin codex) ||
+	fail "cargo build failed"
+BUILT=$CARGO_TARGET_DIR/release/codex
+[[ -x $BUILT ]] || fail "built binary not found at $BUILT"
+built_ver=$("$BUILT" --version 2>/dev/null)
+log "built: $built_ver"
+[[ $built_ver == *" $TARGET_VER" ]] || fail "built binary reports '$built_ver', expected $TARGET_VER"
+
+log "cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
+TEST_OUT=$LOG_DIR/.test-output.$$
+(cd "$BUILD_WT/codex-rs" && cargo test ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"} -p "$TEST_PACKAGE" --lib "$TEST_FILTER") 2>&1 | tee "$TEST_OUT"
+test_rc=${PIPESTATUS[0]}
+passed=$(grep -Eo 'test result: ok\. [0-9]+ passed' "$TEST_OUT" | awk '{s+=$4} END{print s+0}')
+rm -f "$TEST_OUT"
+((test_rc == 0)) || fail "tests failed (cargo test -p $TEST_PACKAGE --lib $TEST_FILTER)"
+((passed > 0)) || fail "test filter '$TEST_FILTER' matched no tests in $TEST_PACKAGE; refusing to accept"
+log "tests passed ($passed)"
+
+restore_cargo_files
+
+# --- install -------------------------------------------------------------------
+REL_DIR=$FORK_HOME/releases/$REL_NAME
+STAGE=$FORK_HOME/releases/.staging-$REL_NAME.$$
+OFFICIAL_REL=$OFFICIAL_DIR/releases/$TARGET_VER-aarch64-apple-darwin
+[[ -d $OFFICIAL_REL ]] || OFFICIAL_REL=$(ls -d "$OFFICIAL_DIR"/releases/"$TARGET_VER"-* 2>/dev/null | head -n 1)
+
+cpc() { cp -cpR "$@" 2>/dev/null || cp -pR "$@"; } # APFS clone when possible
+
+log "installing to $REL_DIR"
+rm -rf "$STAGE"
+mkdir -p "$STAGE/bin" || fail "cannot create $STAGE"
+cpc "$BUILT" "$STAGE/bin/codex" || fail "copying binary failed"
+# Mirror the official package layout (bin/, codex-path/, codex-resources/,
+# codex-package.json) so the fork finds rg, codex-code-mode-host,
+# codex-exec-server and voice resources just like the official build.
+HELPERS_FROM=""
+if [[ -n $OFFICIAL_REL && -d $OFFICIAL_REL ]]; then
+	HELPERS_FROM=$OFFICIAL_REL
+elif [[ -d $OFFICIAL_DIR/current/bin ]]; then
+	HELPERS_FROM=$(cd "$OFFICIAL_DIR/current" && pwd -P)
+	log "WARNING: no official $TARGET_VER release on disk; copying helpers from $HELPERS_FROM"
+fi
+if [[ -n $HELPERS_FROM ]]; then
+	for h in "$HELPERS_FROM"/bin/*; do
+		[[ ${h##*/} == codex ]] && continue
+		cpc "$h" "$STAGE/bin/" || log "WARNING: could not copy helper $h"
+	done
+	for d in codex-path codex-resources; do
+		[[ -d $HELPERS_FROM/$d ]] && { cpc "$HELPERS_FROM/$d" "$STAGE/" || log "WARNING: could not copy $d"; }
+	done
+	if [[ -f $HELPERS_FROM/codex-package.json ]]; then
+		sed -E "s/(\"version\"[[:space:]]*:[[:space:]]*\")[^\"]*\"/\1$TARGET_VER\"/" \
+			"$HELPERS_FROM/codex-package.json" >"$STAGE/codex-package.json"
+	fi
+else
+	log "WARNING: official install not found; installing the bare codex binary only"
+fi
+ln -s bin/codex "$STAGE/codex"
+"$STAGE/codex" --version >/dev/null 2>&1 || fail "staged binary does not run"
+
+if [[ -d $REL_DIR ]]; then
+	# Same version rebuilt (--force or new commits): swap the binary in place
+	# with an atomic rename so running sessions are unaffected.
+	mv -f "$STAGE/bin/codex" "$REL_DIR/bin/codex" || fail "replacing $REL_DIR/bin/codex failed"
+	rm -rf "$STAGE"
+else
+	mv "$STAGE" "$REL_DIR" || fail "moving staged release into place failed"
+fi
+
+TMP_LINK=$FORK_HOME/.current.tmp.$$
+rm -f "$TMP_LINK"
+ln -s "releases/$REL_NAME" "$TMP_LINK" && mv -fh "$TMP_LINK" "$FORK_HOME/current" ||
+	fail "switching $FORK_HOME/current failed"
+inst_ver=$("$FORK_HOME/current/codex" --version 2>/dev/null)
+log "current -> releases/$REL_NAME ($inst_ver)"
+
+# Prune: keep newest $KEEP releases by version (never the current one).
+ls -1 "$FORK_HOME/releases" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-clicks$' |
+	sort -t. -k1,1nr -k2,2nr -k3,3nr | tail -n +"$((KEEP + 1))" |
+	while IFS= read -r old; do
+		[[ $old == "$REL_NAME" ]] && continue
+		log "pruning old release $old"
+		rm -rf "${FORK_HOME:?}/releases/$old"
+	done
+rm -rf "$FORK_HOME"/releases/.staging-* 2>/dev/null
+
+NEW_SHA=$(gb rev-parse HEAD)
+state_set last_good_version "$TARGET_VER" last_good_commit "$NEW_SHA" last_good_at "$(date +%s)" \
+	last_result success last_error "" last_log "$LOG" last_finished_at "$(date +%s)" \
+	last_auto_resolved "$AUTO_RESOLVED"
+
+# --- move the patch branch -----------------------------------------------------
+WARN=""
+if ((NEED_REBASE)); then
+	current_base=$(gb show "HEAD:fork/BASE_TAG" 2>/dev/null | tr -d '[:space:]')
+	if [[ $current_base != "$TARGET_TAG" ]]; then
+		mkdir -p "$BUILD_WT/fork"
+		echo "$TARGET_TAG" >"$BUILD_WT/fork/BASE_TAG"
+		gb add fork/BASE_TAG
+		name=$(git config user.name || git config --global user.name || echo codex-fork-update)
+		email=$(git config user.email || git config --global user.email || echo codex-fork-update@localhost)
+		# Fold into the previous BASE_TAG bump when it is the tip, so these
+		# bookkeeping commits don't pile up across updates.
+		amend=()
+		if [[ $(gb log -1 --format=%s) == "fork: set BASE_TAG to "* &&
+			$(gb diff-tree --no-commit-id --name-only -r HEAD) == fork/BASE_TAG ]]; then
+			amend=(--amend)
+		fi
+		gb -c user.name="$name" -c user.email="$email" commit -q --no-verify \
+			${amend[@]+"${amend[@]}"} -m "fork: set BASE_TAG to $TARGET_TAG" ||
+			log "WARNING: could not commit fork/BASE_TAG"
+	fi
+	NEW_SHA=$(gb rev-parse HEAD)
+
+	NOW_SHA=$(g rev-parse "refs/heads/$BRANCH")
+	BACKUP=$BRANCH-backup-$BASE_VER
+	if [[ $NOW_SHA != "$BRANCH_SHA" ]]; then
+		WARN="$BRANCH moved during the update (now ${NOW_SHA:0:10}); left it alone. Rebased result is branch $NEW_BRANCH_NAME."
+	else
+		g branch -f "$BACKUP" "$BRANCH_SHA" >/dev/null && log "backup of old $BRANCH: branch $BACKUP"
+		# Is the branch checked out in some worktree?
+		holder=$(g worktree list --porcelain | awk -v b="branch refs/heads/$BRANCH" '
+			/^worktree /{wt=substr($0,10)} $0==b{print wt; exit}')
+		if [[ -z $holder ]]; then
+			g update-ref -m "codex-fork-update: rebase onto $TARGET_TAG" "refs/heads/$BRANCH" "$NEW_SHA" "$BRANCH_SHA" &&
+				log "$BRANCH -> ${NEW_SHA:0:10}" || WARN="could not move $BRANCH; rebased result is branch $NEW_BRANCH_NAME"
+		elif [[ -z $(git -C "$holder" status --porcelain --untracked-files=no) ]]; then
+			git -C "$holder" reset -q --keep "$NEW_SHA" &&
+				log "$BRANCH -> ${NEW_SHA:0:10} (checked out in $holder, updated)" ||
+				WARN="could not move $BRANCH in $holder; rebased result is branch $NEW_BRANCH_NAME"
+		else
+			WARN="$BRANCH is checked out with local changes in $holder; left it alone. To adopt: cd $holder && git reset --keep $NEW_BRANCH_NAME"
+		fi
+	fi
+fi
+NEW_BRANCH="" # success: keep the branch
+gb checkout -q --detach # don't hold the branch in the build worktree
+
+# Record the commit that now carries this build (includes the BASE_TAG commit,
+# which changes no code) so the next run sees "$BRANCH unchanged".
+state_set last_good_commit "$NEW_SHA" last_warning "$WARN"
+[[ -n $WARN ]] && log "WARNING: $WARN"
+log "SUCCESS: codex-fork $TARGET_VER installed$( ((AUTO_RESOLVED)) && echo ' (conflicts auto-resolved by claude; review the branch)')"
+exit 0

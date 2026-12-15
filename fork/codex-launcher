@@ -1,0 +1,205 @@
+#!/bin/bash
+# codex-launcher -- the user's `codex` command for the mouse-click fork.
+#
+# Runs the fork build (~/.codex-fork/current/codex) when present, otherwise the
+# official standalone binary. Before exec'ing it does a cheap, offline check:
+# when OpenAI's auto-updater has installed a newer official version than the
+# fork build, it starts `codex-fork-update` fully detached in the background.
+#
+# Hot path rules: bash builtins only (no git, cargo, network; at most one
+# `date` call on the rare failure-backoff path), and never print anything
+# unless both stdout and stderr are TTYs and the invocation is interactive.
+# Arguments and exit status pass through untouched via exec.
+#
+# Environment:
+#   CODEX_FORK_DISABLE=1        always run the official binary, skip all checks
+#   CODEX_FORK_NO_AUTOUPDATE=1  never start a background rebuild (file
+#                               ~/.codex-fork/no-auto-update does the same)
+#   CODEX_FORK_HOME             fork install root (default ~/.codex-fork)
+#   CODEX_FORK_UPDATE_BIN       updater to run (default: codex-fork-update on
+#                               PATH, else next to this script)
+#   CODEX_FORK_BACKOFF_SECS     wait after a failed rebuild of the same version
+#                               before retrying (default 21600 = 6h)
+#   CODEX_HOME                  official Codex home (default ~/.codex)
+
+FORK_HOME=${CODEX_FORK_HOME:-$HOME/.codex-fork}
+OFFICIAL_DIR=${CODEX_HOME:-$HOME/.codex}/packages/standalone
+OFFICIAL_BIN=$OFFICIAL_DIR/current/bin/codex
+FORK_BIN=$FORK_HOME/current/codex
+
+run_official() {
+	if [[ -x $OFFICIAL_BIN ]]; then
+		exec "$OFFICIAL_BIN" "$@"
+	fi
+	if [[ -x $HOME/.local/bin/codex ]]; then
+		exec "$HOME/.local/bin/codex" "$@"
+	fi
+	echo "codex-fork: no codex binary found (looked in $FORK_BIN and $OFFICIAL_BIN)" >&2
+	exit 127
+}
+
+if [[ ${CODEX_FORK_DISABLE:-} == 1 ]]; then
+	run_official "$@"
+fi
+
+# ---------------------------------------------------------------------------
+# Should we talk at all? Only when a human is looking at an interactive TUI.
+# ---------------------------------------------------------------------------
+interactive=0
+if [[ -t 1 && -t 2 ]]; then
+	interactive=1
+	skip=0
+	for arg in "$@"; do
+		if ((skip)); then
+			skip=0
+			continue
+		fi
+		case $arg in
+		--) break ;; # everything after is the prompt
+		-h | --help | -V | --version)
+			interactive=0
+			break
+			;;
+		-c | --config | --enable | --disable | --remote | --remote-auth-token-env | \
+			--env | -i | --image | -m | --model | --local-provider | -p | --profile | \
+			-s | --sandbox | -C | --cd | --add-dir | -a | --ask-for-approval)
+			skip=1
+			;;
+		-*) ;;
+		*)
+			# First positional: a subcommand or the initial prompt.
+			case $arg in
+			resume | fork | agents) ;; # interactive TUI subcommands
+			exec | e | review | login | logout | mcp | plugin | app-server | remote-control | \
+				app | completion | update | doctor | sandbox | debug | queue | archive | delete | \
+				migrate-rollouts | migrate-nfs-db | unarchive | exec-server | features | help | \
+				mcp-server | apply | cloud | tcp-tunnel | git-credential | execpolicy | \
+				responses-api-proxy)
+				interactive=0
+				;;
+			*) ;; # a prompt -> interactive TUI
+			esac
+			break
+			;;
+		esac
+	done
+fi
+
+noted=0
+note() {
+	# At most one dim line on stderr, interactive sessions only.
+	((interactive && !noted)) && printf '\033[2m%s\033[0m\n' "codex-fork: $*" >&2 && noted=1
+	return 0
+}
+
+# ---------------------------------------------------------------------------
+# Cheap staleness check (interactive invocations only, so scripts calling
+# `codex exec` never kick off heavy rebuilds).
+# ---------------------------------------------------------------------------
+# ver_gt A B: true when X.Y.Z version A > B (pure bash).
+ver_gt() {
+	local a1 a2 a3 b1 b2 b3
+	IFS=. read -r a1 a2 a3 <<<"$1"
+	IFS=. read -r b1 b2 b3 <<<"$2"
+	((10#${a1:-0} != 10#${b1:-0})) && { ((10#${a1:-0} > 10#${b1:-0})); return; }
+	((10#${a2:-0} != 10#${b2:-0})) && { ((10#${a2:-0} > 10#${b2:-0})); return; }
+	((10#${a3:-0} > 10#${b3:-0}))
+}
+
+is_xyz() { [[ $1 =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+
+check_for_update() {
+	local official="" line key val
+	local last_good="" attempt_ver="" attempt_at="" result="" log=""
+
+	[[ -r $OFFICIAL_DIR/auto-update-version ]] || return 0
+	IFS= read -r official <"$OFFICIAL_DIR/auto-update-version" || [[ -n $official ]] || return 0
+	official=${official%-*-apple-darwin}
+	official=${official%-*-linux-*}
+	is_xyz "$official" || return 0 # prerelease or garbage: ignore
+
+	if [[ -r $FORK_HOME/state ]]; then
+		while IFS='=' read -r key val || [[ -n $key ]]; do
+			case $key in
+			last_good_version) last_good=$val ;;
+			last_attempt_version) attempt_ver=$val ;;
+			last_attempt_at) attempt_at=$val ;;
+			last_result) result=$val ;;
+			last_log) log=$val ;;
+			esac
+		done <"$FORK_HOME/state"
+	fi
+	if [[ -z $last_good && -L $FORK_HOME/current ]]; then
+		# No state yet: derive from the symlink name (releases/<ver>-clicks).
+		line=$(readlink "$FORK_HOME/current" 2>/dev/null)
+		line=${line##*/}
+		last_good=${line%%-*}
+	fi
+	is_xyz "$last_good" || last_good=0.0.0
+
+	ver_gt "$official" "$last_good" || return 0
+	local using="still using $last_good"
+	[[ $last_good == 0.0.0 ]] && using="using official codex meanwhile"
+
+	# An update already running?
+	local pid=""
+	if [[ -r $FORK_HOME/update.lock/pid ]]; then
+		IFS= read -r pid <"$FORK_HOME/update.lock/pid"
+		if [[ -n $pid ]] && kill -0 "$pid" 2>/dev/null; then
+			note "rebuilding mouse patch for $official in background ($using; codex-fork-update --status)"
+			return 0
+		fi
+	fi
+
+	# Recent failure for this same version? Back off instead of looping.
+	if [[ $attempt_ver == "$official" && ($result == failed || $result == conflict) &&
+		$attempt_at =~ ^[0-9]+$ ]]; then
+		local now
+		now=$(date +%s)
+		if ((now - attempt_at < ${CODEX_FORK_BACKOFF_SECS:-21600})); then
+			note "rebuild for $official failed ($result) -- see ${log:-$FORK_HOME/logs} or run: codex-fork-update --status"
+			return 0
+		fi
+	fi
+
+	[[ ${CODEX_FORK_NO_AUTOUPDATE:-} == 1 || -e $FORK_HOME/no-auto-update ]] && return 0
+
+	local updater=${CODEX_FORK_UPDATE_BIN:-}
+	if [[ -z $updater ]]; then
+		updater=$(command -v codex-fork-update 2>/dev/null)
+	fi
+	if [[ -z $updater ]]; then
+		local self=$0
+		while [[ -L $self ]]; do
+			line=$(readlink "$self")
+			case $line in /*) self=$line ;; *) self=${self%/*}/$line ;; esac
+		done
+		updater=${self%/*}/codex-fork-update
+	fi
+	[[ -x $updater ]] || return 0
+
+	mkdir -p "$FORK_HOME/logs" 2>/dev/null || return 0
+	# Fully detach: new session (perl setsid) when available, otherwise a new
+	# process group via job control; nohup + no tty fds either way.
+	if [[ -x /usr/bin/perl ]]; then
+		nohup /usr/bin/perl -e 'use POSIX qw(setsid); setsid(); exec @ARGV or exit 127' \
+			"$updater" --from-launcher </dev/null >>"$FORK_HOME/logs/launcher-bg.log" 2>&1 &
+	else
+		set -m
+		nohup "$updater" --from-launcher </dev/null >>"$FORK_HOME/logs/launcher-bg.log" 2>&1 &
+		set +m
+	fi
+	disown 2>/dev/null
+	note "$official is out -- rebuilding mouse patch in background ($using)"
+}
+
+if ((interactive)); then
+	check_for_update
+fi
+
+if [[ -x $FORK_BIN ]]; then
+	exec "$FORK_BIN" "$@"
+fi
+
+note "fork build not installed (run codex-fork-update); using official codex"
+run_official "$@"
