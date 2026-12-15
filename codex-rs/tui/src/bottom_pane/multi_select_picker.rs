@@ -68,9 +68,17 @@ use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::mouse_hits::ClickOutcome;
+use crate::bottom_pane::mouse_hits::ClickTracker;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
-use crate::bottom_pane::selection_popup_common::render_rows_single_line_with_col_width_mode;
+use crate::bottom_pane::selection_popup_common::IndicatorAreas;
+use crate::bottom_pane::selection_popup_common::IndicatorOptions;
+use crate::bottom_pane::selection_popup_common::MoreIndicator;
+use crate::bottom_pane::selection_popup_common::RowsDisplay;
+use crate::bottom_pane::selection_popup_common::indicator_click;
+use crate::bottom_pane::selection_popup_common::indicator_hits;
+use crate::bottom_pane::selection_popup_common::render_rows_with_indicators;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
@@ -221,6 +229,10 @@ pub(crate) struct MultiSelectPicker {
 
     /// Callback invoked when the user cancels the picker.
     on_cancel: Option<CancelCallback>,
+
+    /// List area of the last render, including its `↑/↓ N more` spacer rows.
+    more_indicator_areas: std::cell::Cell<Option<IndicatorAreas>>,
+    more_indicator_clicks: ClickTracker<MoreIndicator>,
 }
 
 impl MultiSelectPicker {
@@ -377,6 +389,36 @@ impl MultiSelectPicker {
         }
     }
 
+    fn more_indicator_options() -> IndicatorOptions {
+        IndicatorOptions::new(RowsDisplay::SingleLine, ColumnWidthConfig::default())
+            .counting_rows(|row| row.name != SECTION_BREAK_ROW)
+    }
+
+    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never toggles or confirms.
+    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let Some(areas) = self.more_indicator_areas.get() else {
+            return false;
+        };
+        let rows = self.build_rows();
+        let hits = indicator_hits(
+            areas,
+            &rows.rows,
+            &rows.state,
+            usize::from(areas.rows.height),
+            Self::more_indicator_options(),
+        );
+        let action = match indicator_click(&mut self.more_indicator_clicks, event, &hits) {
+            ClickOutcome::Clicked(MoreIndicator::Above) => ListAction::JumpTop,
+            ClickOutcome::Clicked(MoreIndicator::Below) => ListAction::JumpBottom,
+            ClickOutcome::Pressed(_) => return true,
+            ClickOutcome::None => return false,
+        };
+        let len = self.visible_len();
+        self.state
+            .apply_vertical_action(action, len, Self::max_visible_rows(len));
+        true
+    }
+
     /// Toggles the enabled state of the currently selected item.
     ///
     /// Updates the preview line and invokes the `on_change` callback if set.
@@ -522,6 +564,14 @@ impl MultiSelectPicker {
 }
 
 impl BottomPaneView for MultiSelectPicker {
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        // `↑ N more` / `↓ N more` rows (morerows); other mouse handling follows.
+        if self.handle_more_indicator_mouse(event) {
+            return true;
+        }
+        false
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
@@ -653,18 +703,19 @@ impl Renderable for MultiSelectPicker {
             Line::from(query_span).render(search_area, buf);
         }
 
+        self.more_indicator_areas.set(/*val*/ None);
         if list_area.height > 0 {
-            let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
-            let rendered = render_rows_single_line_with_col_width_mode(
-                body,
+            let areas = IndicatorAreas::with_spacer_edges(list_area);
+            render_rows_with_indicators(
+                areas,
                 buf,
                 &rows.rows,
                 &rows.state,
-                usize::from(body.height),
+                usize::from(areas.rows.height),
                 "no matches",
-                ColumnWidthConfig::default(),
+                Self::more_indicator_options(),
             );
-            picker_style::render_scroll_indicators(list_area, buf, rendered);
+            self.more_indicator_areas.set(Some(areas));
         }
 
         let hint_area = if let Some(preview_line) = &self.preview_line {
@@ -876,6 +927,8 @@ impl MultiSelectPickerBuilder {
             on_change: self.on_change,
             on_confirm: self.on_confirm,
             on_cancel: self.on_cancel,
+            more_indicator_areas: std::cell::Cell::new(/*value*/ None),
+            more_indicator_clicks: ClickTracker::default(),
         };
         view.apply_filter();
         view.update_preview_line();
@@ -1229,3 +1282,7 @@ pub(super) mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "multi_select_more_rows_tests.rs"]
+mod more_rows_tests;

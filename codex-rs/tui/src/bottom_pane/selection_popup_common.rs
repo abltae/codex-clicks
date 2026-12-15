@@ -28,6 +28,9 @@ use hyperlinks::full_hyperlink_row;
 use hyperlinks::wrap_row_lines;
 #[cfg(test)]
 use hyperlinks::wrap_two_column_row;
+#[path = "list_more_indicators.rs"]
+mod more_indicators;
+pub(crate) use more_indicators::*;
 
 /// Render-ready representation of one row in a selection popup.
 ///
