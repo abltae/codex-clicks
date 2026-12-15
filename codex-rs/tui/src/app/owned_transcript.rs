@@ -1415,6 +1415,9 @@ impl App {
             if mouse.kind != MouseEventKind::Moved && !wheel_ready {
                 self.refresh_owned_transcript(tui)?;
             }
+            if self.handle_bottom_pane_view_mouse(tui, *mouse) {
+                return Ok(true);
+            }
             if self
                 .conversation_frame
                 .panel_area()

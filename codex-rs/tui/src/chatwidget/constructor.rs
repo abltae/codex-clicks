@@ -401,6 +401,9 @@ impl ChatWidget {
         if let Some(keymap) = runtime_keymap {
             widget.bottom_pane.set_keymap_bindings(&keymap);
         }
+        widget
+            .bottom_pane
+            .set_mouse_clicks_enabled(widget.local_settings.tui.mouse_clicks);
         if widget.local_settings.tui.vim_mode_default {
             widget.bottom_pane.enable_vim_in_insert_mode();
         } else {

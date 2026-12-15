@@ -91,6 +91,7 @@ mod hook_status;
 mod mcp_server_elicitation;
 pub(crate) mod mouse_hits;
 mod multi_select_picker;
+mod view_mouse;
 pub(crate) use multi_select_picker::MultiSelectItem;
 pub(crate) use multi_select_picker::MultiSelectPicker;
 #[cfg(test)]
@@ -232,6 +233,7 @@ mod scroll_state;
 pub(crate) use scroll_state::ScrollState;
 pub(crate) use scroll_state::scroll_offset;
 pub(crate) use scroll_state::wheel_rows_in;
+pub(crate) use view_mouse::is_vertical_wheel;
 mod selection_popup_common;
 pub(crate) use selection_popup_common::RenderedRows;
 pub(crate) use selection_popup_common::menu_surface_padding_height;
@@ -344,6 +346,8 @@ pub(crate) struct BottomPane {
     esc_backtrack_hint: bool,
     animations_enabled: bool,
     effects: codex_config::types::TuiEffects,
+    /// `tui.mouse_clicks`: when false, active views only receive wheel events.
+    mouse_clicks: bool,
 
     /// Inline status indicator shown above the composer while a task is running.
     status: Option<StatusIndicatorWidget>,
@@ -456,6 +460,7 @@ impl BottomPane {
             esc_backtrack_hint: false,
             animations_enabled,
             effects,
+            mouse_clicks: true,
             context_window_percent: None,
             context_window_used_tokens: None,
             keymap,

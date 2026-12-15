@@ -77,7 +77,29 @@ impl ChatWidget {
     }
 
     pub(crate) fn prepare_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.sync_mouse_clicks();
         self.bottom_pane.prepare_composer_mouse(event)
+    }
+
+    /// `tui.mouse_clicks`; when false, popups and lists only respond to the wheel.
+    pub(crate) fn mouse_clicks_enabled(&self) -> bool {
+        self.local_settings.tui.mouse_clicks
+    }
+
+    fn sync_mouse_clicks(&mut self) {
+        let enabled = self.mouse_clicks_enabled();
+        self.bottom_pane.set_mouse_clicks_enabled(enabled);
+    }
+
+    /// Route a pointer event to the active bottom-pane view, if any.
+    pub(crate) fn handle_view_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.sync_mouse_clicks();
+        let had_view = self.bottom_pane.has_active_modal();
+        let handled = self.bottom_pane.handle_view_mouse(event);
+        if handled && had_view && self.bottom_pane.no_modal_or_popup_active() {
+            self.on_modal_or_popup_closed();
+        }
+        handled
     }
 
     pub(crate) fn agents_navigation_key_available(&self) -> bool {

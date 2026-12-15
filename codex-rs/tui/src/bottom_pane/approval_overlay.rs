@@ -624,6 +624,15 @@ impl BottomPaneView for ApprovalOverlay {
         }
     }
 
+    /// Clicking an option is the same as pressing the accept key on it.
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let handled = self.list.handle_mouse(event);
+        if let Some(idx) = self.list.take_last_selected_index() {
+            self.apply_selection(idx);
+        }
+        handled
+    }
+
     fn on_ctrl_c(&mut self) -> CancellationEvent {
         self.cancel_current_request();
         CancellationEvent::Handled
@@ -2650,3 +2659,7 @@ mod tests {
 #[cfg(test)]
 #[path = "approval_overlay/clipping_tests.rs"]
 mod clipping_tests;
+
+#[cfg(test)]
+#[path = "approval_overlay/mouse_tests.rs"]
+mod mouse_tests;

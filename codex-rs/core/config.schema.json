@@ -5968,6 +5968,11 @@
           "default": {},
           "description": "Startup tooltip availability NUX state persisted by the TUI."
         },
+        "mouse_clicks": {
+          "default": true,
+          "description": "Let mouse clicks choose options in fullscreen popups and lists. Defaults to `true`. When `false`, popups only respond to the mouse wheel.",
+          "type": "boolean"
+        },
         "mouse_scroll_speed": {
           "default": null,
           "description": "Mouse wheel speed multiplier for transcript scrolling, based on one row per event. Defaults to `1.0`. Positive fractional values slow scrolling; values above `1.0` speed it up.",

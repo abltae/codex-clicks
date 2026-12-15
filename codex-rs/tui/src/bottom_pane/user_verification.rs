@@ -186,6 +186,18 @@ impl BottomPaneView for UserVerificationView {
         }
     }
 
+    /// Clicking an option is the same as pressing the accept key on it.
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        if !matches!(self.state, UserVerificationState::Prompt) {
+            return false;
+        }
+        let handled = self.list.handle_mouse(event);
+        if let Some(idx) = self.list.take_last_selected_index() {
+            self.apply_selection(idx);
+        }
+        handled
+    }
+
     fn on_ctrl_c(&mut self) -> CancellationEvent {
         self.cancel();
         CancellationEvent::Handled
