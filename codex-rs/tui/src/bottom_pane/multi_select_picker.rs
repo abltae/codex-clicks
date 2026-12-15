@@ -85,6 +85,8 @@ use crate::render::renderable::Renderable;
 use crate::style::user_message_style;
 use crate::text_formatting::truncate_text;
 
+mod mouse;
+
 /// Maximum display length for item names before truncation.
 const ITEM_NAME_TRUNCATE_LEN: usize = 21;
 
@@ -221,6 +223,9 @@ pub(crate) struct MultiSelectPicker {
 
     /// Callback invoked when the user cancels the picker.
     on_cancel: Option<CancelCallback>,
+
+    /// Pointer hit-testing state (see `mouse.rs`).
+    mouse: mouse::PickerMouse,
 }
 
 impl MultiSelectPicker {
@@ -543,6 +548,10 @@ impl BottomPaneView for MultiSelectPicker {
         self.handle_key_event_with_activation_key(key_event, /*activation_key*/ None);
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
+    }
+
     fn handle_key_event_with_activation_key(
         &mut self,
         key_event: KeyEvent,
@@ -653,8 +662,9 @@ impl Renderable for MultiSelectPicker {
             Line::from(query_span).render(search_area, buf);
         }
 
+        let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
+        self.mouse.record_list(list_area, body);
         if list_area.height > 0 {
-            let body = list_area.inset(Insets::vh(u16::from(list_area.height >= 3), /*h*/ 0));
             let rendered = render_rows_single_line_with_col_width_mode(
                 body,
                 buf,
@@ -683,6 +693,7 @@ impl Renderable for MultiSelectPicker {
             width: hint_area.width.saturating_sub(2),
             height: hint_area.height,
         };
+        self.mouse.record_hint(hint_area);
         Paragraph::new(hint_lines).dim().render(hint_area, buf);
     }
 }
@@ -876,6 +887,7 @@ impl MultiSelectPickerBuilder {
             on_change: self.on_change,
             on_confirm: self.on_confirm,
             on_cancel: self.on_cancel,
+            mouse: Default::default(),
         };
         view.apply_filter();
         view.update_preview_line();

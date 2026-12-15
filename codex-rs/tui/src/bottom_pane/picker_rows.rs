@@ -80,6 +80,28 @@ pub(super) fn render_rows_single_line(
     rendered.lines.saturating_add(/*rhs*/ 2).min(area.height)
 }
 
+/// Row rectangles [`render_rows`] paints into `area` for the same inputs.
+pub(super) fn row_hits(
+    area: Rect,
+    rows: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+) -> Vec<super::mouse_hits::RowHit> {
+    let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
+    rows::row_hits_with_col_width_mode(body, rows, state, max_results, COLUMNS)
+}
+
+/// Row rectangles [`render_rows_single_line`] paints into `area` for the same inputs.
+pub(super) fn row_hits_single_line(
+    area: Rect,
+    rows: &[GenericDisplayRow],
+    state: &ScrollState,
+    max_results: usize,
+) -> Vec<super::mouse_hits::RowHit> {
+    let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
+    rows::row_hits_single_line_with_col_width_mode(body, rows, state, max_results, COLUMNS)
+}
+
 /// Keep headers and search above a list, yielding optional gaps on short screens.
 pub(super) fn layout(area: Rect, header: u16, search: u16, rows: u16) -> [Rect; 3] {
     let [header, _, _, _, search, above, rows, below, _, _] = picker_areas(

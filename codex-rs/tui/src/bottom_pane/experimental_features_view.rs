@@ -44,6 +44,8 @@ use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::GenericDisplayRow;
 
+mod mouse;
+
 pub(crate) struct ExperimentalFeatureItem {
     pub key: String,
     pub name: String,
@@ -65,6 +67,7 @@ pub(crate) struct ExperimentalFeaturesView {
     app_event_tx: AppEventSender,
     footer_hint: Line<'static>,
     keymap: ListKeymap,
+    pointer: super::toggle_list_mouse::ListPointer<mouse::Hint>,
 }
 
 impl ExperimentalFeaturesView {
@@ -93,6 +96,7 @@ impl ExperimentalFeaturesView {
             app_event_tx,
             footer_hint: experimental_popup_hint_line(&keymap),
             keymap,
+            pointer: Default::default(),
         };
         view.initialize_selection();
         view
@@ -361,6 +365,10 @@ impl BottomPaneView for ExperimentalFeaturesView {
         }
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
+    }
+
     fn is_complete(&self) -> bool {
         self.complete
     }
@@ -402,6 +410,7 @@ impl Renderable for ExperimentalFeaturesView {
 
         header.render(header_area, buf);
 
+        self.pointer.record_list(render_area);
         if render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none()) {
             render_rows(
                 render_area,
@@ -419,6 +428,7 @@ impl Renderable for ExperimentalFeaturesView {
             width: footer_area.width.saturating_sub(2),
             height: footer_area.height,
         };
+        self.pointer.record_hint(hint_area);
         Paragraph::new(hint_lines).dim().render(hint_area, buf);
     }
 
