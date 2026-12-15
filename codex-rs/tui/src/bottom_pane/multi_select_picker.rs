@@ -68,6 +68,7 @@ use super::selection_popup_common::wrap_styled_line;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::list_scrollbar::ListScrollbar;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::render_rows_single_line_with_col_width_mode;
@@ -181,6 +182,7 @@ pub(crate) struct MultiSelectPicker {
 
     /// Scroll and selection state for the visible list.
     state: ScrollState,
+    scrollbar: ListScrollbar,
 
     /// Whether the picker has been closed (confirmed or cancelled).
     pub(crate) complete: bool,
@@ -544,12 +546,25 @@ impl BottomPaneView for MultiSelectPicker {
         CancellationEvent::Handled
     }
 
-    fn handle_key_event(&mut self, key_event: KeyEvent) {
-        self.handle_key_event_with_activation_key(key_event, /*activation_key*/ None);
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        // Scrollbar overlay: runs before row handling and owns presses on the bar.
+        let scrollbar = self.handle_scrollbar_mouse(event);
+        if scrollbar.consumed {
+            return true;
+        }
+        self.handle_pointer(event) || scrollbar.redraw
     }
 
-    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.handle_pointer(event)
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        self.tick_scrollbar(now)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        self.scrollbar.next_frame_delay()
+    }
+
+    fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.handle_key_event_with_activation_key(key_event, /*activation_key*/ None);
     }
 
     fn handle_key_event_with_activation_key(
@@ -628,6 +643,7 @@ impl Renderable for MultiSelectPicker {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.scrollbar.forget_geometry();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -674,6 +690,9 @@ impl Renderable for MultiSelectPicker {
                 "no matches",
                 ColumnWidthConfig::default(),
             );
+            let (start, items) = (rendered.start_idx, rendered.items);
+            self.scrollbar
+                .render(body, rows.rows.len(), start, items, buf);
             picker_style::render_scroll_indicators(list_area, buf, rendered);
         }
 
@@ -697,6 +716,9 @@ impl Renderable for MultiSelectPicker {
         Paragraph::new(hint_lines).dim().render(hint_area, buf);
     }
 }
+
+#[path = "multi_select_picker_scrollbar.rs"]
+mod scrollbar;
 
 /// Builder for constructing a [`MultiSelectPicker`] with a fluent API.
 ///
@@ -871,6 +893,7 @@ impl MultiSelectPickerBuilder {
         let mut view = MultiSelectPicker {
             items: self.items,
             state: ScrollState::new(),
+            scrollbar: ListScrollbar::default(),
             complete: false,
             app_event_tx: self.app_event_tx,
             header: Box::new(header),
