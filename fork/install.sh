@@ -58,6 +58,8 @@ $BEGIN
 # mouse-click fork launcher. Remove with: $SRC_DIR/install.sh --uninstall
 path=("$zbin" \${path:#$zbin})
 export PATH
+# Some editor terminals (VS Code, Devin) rebuild PATH after .zshrc; an alias still wins.
+alias codex="$zbin/codex"
 $END
 EOF
 		say "added    PATH block to $ZSHRC (open a new shell or: source $ZSHRC)"
