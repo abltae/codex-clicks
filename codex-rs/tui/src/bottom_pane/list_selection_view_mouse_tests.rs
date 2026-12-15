@@ -177,12 +177,12 @@ fn release_without_press_is_ignored() {
 
 #[test]
 fn modified_and_unrendered_clicks_are_ignored() {
-    let (mut view, mut rx) = view(vec![item("Alpha"), item("Beta")]);
-    let beta = cell_of(&render(&view), "Beta");
+    let (mut rendered, mut rx) = view(vec![item("Alpha"), item("Beta")]);
+    let beta = cell_of(&render(&rendered), "Beta");
     let mut modified = press(beta);
     modified.modifiers = KeyModifiers::CONTROL;
-    assert!(!view.handle_mouse(modified));
-    assert!(!view.handle_mouse(release(beta)));
+    assert!(!rendered.handle_mouse(modified));
+    assert!(!rendered.handle_mouse(release(beta)));
 
     let (mut unrendered, _unrendered_rx) = view(vec![item("Alpha"), item("Beta")]);
     assert!(!unrendered.handle_mouse(press(beta)), "nothing painted yet");

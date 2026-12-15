@@ -24,7 +24,6 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
-use ratatui::style::Stylize;
 
 use super::mouse_hits::ClickOutcome;
 use super::mouse_hits::ClickTracker;
@@ -435,7 +434,9 @@ impl ListScrollbar {
         let selected = if target != current || is_disabled(target) {
             // Prefer enabled rows inside the window, nearest the clamped position first.
             let downward = first > geometry.first;
-            let toward = |range: &mut dyn Iterator<Item = usize>| range.find(|i| !is_disabled(*i));
+            let toward = |mut range: &mut dyn Iterator<Item = usize>| {
+                Iterator::find(&mut range, |i| !is_disabled(*i))
+            };
             let (forward, backward) = if downward {
                 (
                     toward(&mut (target..=last)),

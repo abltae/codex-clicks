@@ -251,7 +251,6 @@ pub(crate) mod test_support {
     use ratatui::layout::Rect;
 
     use crate::bottom_pane::bottom_pane_view::BottomPaneView;
-    use crate::render::renderable::Renderable;
 
     /// Render `view` at a non-zero origin so hit-testing must use absolute coordinates.
     pub(crate) fn render_at(view: &dyn BottomPaneView, origin: (u16, u16), width: u16) -> Buffer {
