@@ -457,6 +457,11 @@ impl TranscriptView {
         if !inside && !dragging {
             return None;
         }
+        let activity_click = self.track_activity_click(event);
+        let patch_approval = match mode {
+            MouseMode::Selection(patch_approval) => patch_approval,
+            MouseMode::Interactive => None,
+        };
         // Wheel navigation supersedes the last drag position. A real drag event can resume it.
         if matches!(
             event.kind,
@@ -535,6 +540,11 @@ impl TranscriptView {
                 if let Some(link) = link {
                     return Some(link.into());
                 }
+                if selected.as_ref().is_none_or(String::is_empty)
+                    && self.click_activity(activity_click, event, cells, patch_approval)
+                {
+                    return Some(ViewAction::Changed);
+                }
                 if let Some(text) = selected.filter(|text| !text.is_empty()) {
                     if self.copy_on_select {
                         return Some(ViewAction::CopyOnSelect(text));
@@ -544,6 +554,8 @@ impl TranscriptView {
                     }
                 }
             }
+            MouseEventKind::Up(MouseButton::Left)
+                if self.click_activity(activity_click, event, cells, patch_approval) => {}
             _ => return None,
         }
         Some(ViewAction::Changed)
