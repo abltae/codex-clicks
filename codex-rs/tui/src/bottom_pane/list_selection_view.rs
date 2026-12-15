@@ -42,17 +42,23 @@ use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::bottom_pane_view::ViewCompletion;
 use super::list_scrollbar::ListScrollbar;
+use super::mouse_hits::ClickOutcome;
+use super::mouse_hits::ClickTracker;
 pub(crate) use super::picker_style::PickerSurface;
-use super::picker_style::render_scroll_indicators;
 use super::picker_style::selection_style;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::ColumnWidthConfig;
 pub(crate) use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
+use super::selection_popup_common::IndicatorAreas;
+use super::selection_popup_common::IndicatorOptions;
+use super::selection_popup_common::MoreIndicator;
+use super::selection_popup_common::RowsDisplay;
+use super::selection_popup_common::indicator_click;
+use super::selection_popup_common::indicator_hits;
 use super::selection_popup_common::measure_rows_height_with_col_width_mode;
-use super::selection_popup_common::render_rows_single_line_with_col_width_mode;
-use super::selection_popup_common::render_rows_with_col_width_mode;
+use super::selection_popup_common::render_rows_with_indicators;
 use super::selection_popup_common::should_show_selected_description_below;
 pub(crate) use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_tabs::SelectionTab;
@@ -386,6 +392,9 @@ pub(crate) struct ListSelectionView {
     filtered_indices: Vec<usize>,
     last_selected_actual_idx: Option<usize>,
     rendered_item_count: Cell<usize>,
+    /// Areas of the last rendered rows and their `↑/↓ N more` spacer rows.
+    more_indicator_areas: Cell<Option<IndicatorAreas>>,
+    more_indicator_clicks: ClickTracker<MoreIndicator>,
     search_cursor: Cell<Option<(u16, u16)>>,
     scrollbar: ListScrollbar,
     header: Box<dyn Renderable>,
@@ -552,6 +561,8 @@ impl ListSelectionView {
             filtered_indices: Vec::new(),
             last_selected_actual_idx: None,
             rendered_item_count: Cell::new(/*value*/ 0),
+            more_indicator_areas: Cell::new(/*value*/ None),
+            more_indicator_clicks: ClickTracker::default(),
             search_cursor: Cell::new(/*value*/ None),
             scrollbar: ListScrollbar::default(),
             header,
@@ -999,6 +1010,37 @@ impl ListSelectionView {
         }
     }
 
+    fn more_indicator_options(&self, column_width: ColumnWidthConfig) -> IndicatorOptions {
+        let display = match self.row_display {
+            SelectionRowDisplay::Wrapped => RowsDisplay::Wrapped,
+            SelectionRowDisplay::SingleLine => RowsDisplay::SingleLine,
+        };
+        IndicatorOptions::new(display, column_width)
+    }
+
+    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never accepts.
+    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let Some(areas) = self.more_indicator_areas.get() else {
+            return false;
+        };
+        let column_width = ColumnWidthConfig::new(self.col_width_mode, self.name_column_width)
+            .with_description_layout(self.description_layout);
+        let hits = indicator_hits(
+            areas,
+            &self.build_rows(),
+            &self.state,
+            usize::from(areas.rows.height),
+            self.more_indicator_options(column_width),
+        );
+        match indicator_click(&mut self.more_indicator_clicks, event, &hits) {
+            ClickOutcome::Clicked(MoreIndicator::Above) => self.jump_top(),
+            ClickOutcome::Clicked(MoreIndicator::Below) => self.jump_bottom(),
+            ClickOutcome::Pressed(_) => {}
+            ClickOutcome::None => return false,
+        }
+        true
+    }
+
     fn fire_selection_changed(&self) {
         if let Some(cb) = &self.on_selection_changed
             && let Some(actual) = self.selected_actual_idx()
@@ -1332,7 +1374,10 @@ impl BottomPaneView for ListSelectionView {
         if scrollbar.consumed {
             return true;
         }
-        self.handle_tab_bar_mouse(event) || self.handle_list_mouse(event) || scrollbar.redraw
+        self.handle_more_indicator_mouse(event)
+            || self.handle_tab_bar_mouse(event)
+            || self.handle_list_mouse(event)
+            || scrollbar.redraw
     }
 
     fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
@@ -1736,6 +1781,7 @@ impl Renderable for ListSelectionView {
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.rendered_item_count.set(/*val*/ 0);
+        self.more_indicator_areas.set(/*val*/ None);
         self.search_cursor.set(/*val*/ None);
         self.mouse.record_rows(/*rendered*/ None);
         self.scrollbar.forget_geometry();
@@ -1923,26 +1969,29 @@ impl Renderable for ListSelectionView {
                 width: effective_rows_width.max(1),
                 height: list_area.height,
             };
-            let rendered_rows = match self.row_display {
-                SelectionRowDisplay::Wrapped => render_rows_with_col_width_mode(
-                    render_area,
-                    buf,
-                    &rows,
-                    &self.state,
-                    render_area.height as usize,
-                    "no matches",
-                    column_width,
-                ),
-                SelectionRowDisplay::SingleLine => render_rows_single_line_with_col_width_mode(
-                    render_area,
-                    buf,
-                    &rows,
-                    &self.state,
-                    render_area.height as usize,
-                    "no matches",
-                    column_width,
-                ),
+            // `↑ N more` / `↓ N more` go in the overflow spacer rows around the list.
+            let indicator_areas = IndicatorAreas {
+                rows: render_area,
+                above: Rect {
+                    y: above_area.y,
+                    height: above_area.height,
+                    ..render_area
+                },
+                below: Rect {
+                    y: below_area.y,
+                    height: below_area.height,
+                    ..render_area
+                },
             };
+            let rendered_rows = render_rows_with_indicators(
+                indicator_areas,
+                buf,
+                &rows,
+                &self.state,
+                render_area.height as usize,
+                "no matches",
+                self.more_indicator_options(column_width),
+            );
             self.rendered_item_count.set(rendered_rows.items);
             self.mouse.record_rows(Some(mouse::RenderedRows {
                 area: render_area,
@@ -1952,18 +2001,7 @@ impl Renderable for ListSelectionView {
             let (start, items) = (rendered_rows.start_idx, rendered_rows.items);
             self.scrollbar
                 .render(render_area, rows.len(), start, items, buf);
-            if above_area.height > 0 && below_area.height > 0 {
-                render_scroll_indicators(
-                    Rect::new(
-                        render_area.x,
-                        above_area.y,
-                        render_area.width,
-                        below_area.bottom().saturating_sub(above_area.y),
-                    ),
-                    buf,
-                    rendered_rows,
-                );
-            }
+            self.more_indicator_areas.set(Some(indicator_areas));
         }
 
         // -- Side content (preview panel) --
@@ -3721,3 +3759,7 @@ mod tests {
 #[cfg(test)]
 #[path = "selection_picker_tests.rs"]
 mod picker_tests;
+
+#[cfg(test)]
+#[path = "list_selection_more_rows_tests.rs"]
+mod more_rows_tests;
