@@ -55,6 +55,7 @@ use super::selection_popup_common::render_rows_with_col_width_mode;
 use super::selection_popup_common::should_show_selected_description_below;
 pub(crate) use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_tabs::SelectionTab;
+use super::selection_tabs::TabBarHits;
 use super::selection_tabs::render_tab_bar;
 use super::selection_tabs::tab_bar_height;
 use std::cell::Cell;
@@ -400,6 +401,8 @@ pub(crate) struct ListSelectionView {
     /// Called when the picker is dismissed via Esc/Ctrl+C without selecting.
     on_cancel: OnCancelCallback,
     keymap: ListKeymap,
+    /// Clickable tab-strip regions from the last render.
+    tab_hits: TabBarHits,
 }
 
 const SELECTION_TOGGLE_ON_PREFIX: &str = "[*] ";
@@ -557,6 +560,7 @@ impl ListSelectionView {
             allow_cancel: params.allow_cancel,
             on_cancel: params.on_cancel,
             keymap,
+            tab_hits: TabBarHits::default(),
         };
         s.apply_filter();
         if s.tabs_enabled() && !has_initial_selected_idx && s.state.selected_idx.is_none() {
@@ -1551,6 +1555,14 @@ impl BottomPaneView for ListSelectionView {
         self.view_id
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        // Tab-strip clicks (config agent): consume tab presses/clicks before row handling.
+        if self.handle_tab_bar_mouse(event) {
+            return true;
+        }
+        false
+    }
+
     fn selected_index(&self) -> Option<usize> {
         self.selected_actual_idx()
     }
@@ -1829,14 +1841,17 @@ impl Renderable for ListSelectionView {
         }
 
         // -- Tabs --
-        if tab_height > 0 {
+        let tab_regions = if tab_height > 0 {
             render_tab_bar(
                 &self.tabs,
                 self.active_tab_idx.unwrap_or(/*default*/ 0),
                 tabs_area,
                 buf,
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
+        self.tab_hits.record(tab_regions);
 
         // -- Search bar --
         if search_field_visible {
@@ -2015,6 +2030,9 @@ impl ListSelectionView {
         self.rendered_item_count.get()
     }
 }
+
+#[path = "list_selection_tab_mouse.rs"]
+mod tab_mouse;
 
 #[cfg(test)]
 mod tests {

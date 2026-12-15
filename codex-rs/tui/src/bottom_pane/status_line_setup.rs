@@ -437,6 +437,10 @@ impl BottomPaneView for StatusLineSetupView {
             .handle_key_event_with_activation_key(key_event, activation_key);
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.picker.handle_mouse(event)
+    }
+
     fn is_complete(&self) -> bool {
         self.picker.complete
     }

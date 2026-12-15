@@ -68,6 +68,7 @@ pub(crate) struct MemoriesSettingsView {
     app_event_tx: AppEventSender,
     docs_link: Line<'static>,
     keymap: ListKeymap,
+    mouse: super::settings_list_mouse::SettingsListMouse,
 }
 
 impl MemoriesSettingsView {
@@ -108,6 +109,7 @@ impl MemoriesSettingsView {
                     .underlined(),
             ]),
             keymap,
+            mouse: Default::default(),
         };
         view.initialize_selection();
         view
@@ -304,6 +306,10 @@ impl BottomPaneView for MemoriesSettingsView {
         }
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
+    }
+
     fn is_complete(&self) -> bool {
         self.complete
     }
@@ -398,6 +404,14 @@ impl Renderable for MemoriesSettingsView {
             super::picker_rows::layout(body_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
+        self.mouse.record(
+            area,
+            if render_area.height > 0 {
+                render_area
+            } else {
+                Rect::default()
+            },
+        );
 
         if render_area.height > 0 {
             render_rows(
@@ -466,6 +480,9 @@ fn memories_settings_hint_line(keymap: &ListKeymap) -> Line<'static> {
     }
     Line::from(spans)
 }
+
+#[path = "memories_settings_view_mouse.rs"]
+mod mouse;
 
 #[cfg(test)]
 #[path = "memories_settings_view_tests.rs"]

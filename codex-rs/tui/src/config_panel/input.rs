@@ -37,7 +37,11 @@ impl ConfigPanel {
             .map(|(index, _)| index)
     }
 
-    fn activate(&mut self, selected: usize, activation_key: crate::key_hint::KeyBinding) {
+    pub(super) fn activate(
+        &mut self,
+        selected: usize,
+        activation_key: crate::key_hint::KeyBinding,
+    ) {
         if self.saving || self.editor_opening.is_some() {
             return;
         }
@@ -146,6 +150,10 @@ impl BottomPaneView for ConfigPanel {
         if let Some(selected) = self.picker.take_last_selected_index() {
             self.activate(selected, activation_key);
         }
+    }
+
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
     }
 
     fn handle_key_release(&mut self, key: KeyEvent) {

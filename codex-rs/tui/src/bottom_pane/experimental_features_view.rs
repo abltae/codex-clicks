@@ -65,6 +65,7 @@ pub(crate) struct ExperimentalFeaturesView {
     app_event_tx: AppEventSender,
     footer_hint: Line<'static>,
     keymap: ListKeymap,
+    mouse: super::settings_list_mouse::SettingsListMouse,
 }
 
 impl ExperimentalFeaturesView {
@@ -93,6 +94,7 @@ impl ExperimentalFeaturesView {
             app_event_tx,
             footer_hint: experimental_popup_hint_line(&keymap),
             keymap,
+            mouse: Default::default(),
         };
         view.initialize_selection();
         view
@@ -361,6 +363,10 @@ impl BottomPaneView for ExperimentalFeaturesView {
         }
     }
 
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        self.handle_pointer(event)
+    }
+
     fn is_complete(&self) -> bool {
         self.complete
     }
@@ -401,8 +407,18 @@ impl Renderable for ExperimentalFeaturesView {
             super::picker_rows::layout(content_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
+        let rows_painted =
+            render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none());
+        self.mouse.record(
+            area,
+            if rows_painted {
+                render_area
+            } else {
+                Rect::default()
+            },
+        );
 
-        if render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none()) {
+        if rows_painted {
             render_rows(
                 render_area,
                 buf,
@@ -454,6 +470,9 @@ fn experimental_popup_hint_line(keymap: &ListKeymap) -> Line<'static> {
     }
     Line::from(spans)
 }
+
+#[path = "experimental_features_view_mouse.rs"]
+mod mouse;
 
 #[cfg(test)]
 #[path = "experimental_features_view_tests.rs"]
