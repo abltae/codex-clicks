@@ -146,7 +146,8 @@ fn clicking_an_argument_completes_it_like_tab() {
     assert_click_matches_keyboard(setup, "off", KeyCode::Tab);
     let (mut composer, _rx) = new_test_composer();
     setup(&mut composer);
-    click(&mut composer, find(&composer, "off"));
+    let off = find(&composer, "off");
+    click(&mut composer, off);
     assert_eq!(composer.current_text(), "/raw off");
 }
 
@@ -155,7 +156,8 @@ fn clicking_a_file_inserts_it_like_tab() {
     assert_click_matches_keyboard(open_file_popup, "src/map.rs", KeyCode::Tab);
     let (mut composer, _rx) = new_test_composer();
     open_file_popup(&mut composer);
-    click(&mut composer, find(&composer, "src/map.rs"));
+    let file = find(&composer, "src/map.rs");
+    click(&mut composer, file);
     assert_eq!(composer.current_text(), "see src/map.rs ");
 }
 

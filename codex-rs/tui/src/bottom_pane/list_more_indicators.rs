@@ -233,9 +233,10 @@ fn indicator_lines(
     if areas.rows.height == 0 {
         return Vec::new();
     }
-    let count = |rows: &[GenericDisplayRow]| rows.iter().filter(|row| (options.counts_row)(row));
-    let above = count(rows_all.get(..first.index).unwrap_or_default()).count();
-    let below = count(rows_all.get(last.index + 1..).unwrap_or_default()).count();
+    let count =
+        |rows: &[GenericDisplayRow]| rows.iter().filter(|row| (options.counts_row)(row)).count();
+    let above = count(rows_all.get(..first.index).unwrap_or_default());
+    let below = count(rows_all.get(last.index + 1..).unwrap_or_default());
 
     let mut lines = Vec::with_capacity(2);
     if rendered.has_above && above > 0 && areas.above.height > 0 {
