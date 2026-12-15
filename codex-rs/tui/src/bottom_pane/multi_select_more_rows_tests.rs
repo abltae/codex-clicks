@@ -77,20 +77,17 @@ fn find(buf: &Buffer, needle: &str) -> Option<(u16, u16)> {
 }
 
 fn click(picker: &mut MultiSelectPicker, (column, row): (u16, u16)) -> bool {
-    [
-        MouseEventKind::Down(MouseButton::Left),
-        MouseEventKind::Up(MouseButton::Left),
-    ]
-    .into_iter()
-    .map(|kind| {
+    let mut send = |kind| {
         picker.handle_mouse(MouseEvent {
             kind,
             column,
             row,
             modifiers: crossterm::event::KeyModifiers::NONE,
         })
-    })
-    .fold(true, |all, consumed| all && consumed)
+    };
+    let pressed = send(MouseEventKind::Down(MouseButton::Left));
+    let released = send(MouseEventKind::Up(MouseButton::Left));
+    pressed && released
 }
 
 #[test]
