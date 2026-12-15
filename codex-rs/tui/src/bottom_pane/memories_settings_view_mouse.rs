@@ -1,6 +1,5 @@
 use crossterm::event::MouseEvent;
 
-use super::MemoriesMenuItem;
 use super::MemoriesSettingsView;
 
 #[cfg(test)]
