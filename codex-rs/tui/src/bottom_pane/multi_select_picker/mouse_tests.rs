@@ -169,7 +169,7 @@ fn dragging_off_cancels_the_click() {
         MouseEventKind::Drag(MouseButton::Left),
         (alpha.0 + 1, alpha.1),
     ));
-    assert!(!picker.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), alpha)));
+    assert!(picker.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), alpha)));
     assert_eq!(enabled(&picker), Vec::<&str>::new());
 
     // Press on a row, release on the save hint: neither fires.

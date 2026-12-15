@@ -144,7 +144,7 @@ fn drag_off_option_cancels_click() {
 
     overlay.handle_mouse(down(option));
     overlay.handle_mouse(drag((option.0, option.1 + 1)));
-    assert!(!overlay.handle_mouse(up(option)));
+    assert!(overlay.handle_mouse(up(option)));
     assert!(!overlay.done);
     assert!(rx.try_recv().is_err());
     assert_eq!(selected(&overlay), Some(0));

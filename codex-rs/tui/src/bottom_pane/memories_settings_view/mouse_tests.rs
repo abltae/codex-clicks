@@ -65,7 +65,7 @@ fn drag_off_setting_row_does_not_toggle() {
 
     view.handle_mouse(down(row));
     view.handle_mouse(drag((row.0 + 2, row.1)));
-    assert!(!view.handle_mouse(up(row)));
+    assert!(view.handle_mouse(up(row)));
     assert!(!view.current_setting(MemoriesSetting::Use));
 }
 

@@ -91,7 +91,7 @@ fn drag_off_row_cancels_toggle() {
         MouseEventKind::Drag(MouseButton::Left),
         (row.0, row.1 + 1),
     ));
-    assert!(!view.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), row)));
+    assert!(view.handle_mouse(mouse(MouseEventKind::Up(MouseButton::Left), row)));
     assert_eq!(enabled(&view), Vec::<&str>::new());
     assert!(drain(&mut rx).is_empty());
 }
