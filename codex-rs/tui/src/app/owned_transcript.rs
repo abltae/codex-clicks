@@ -480,6 +480,7 @@ impl App {
         let sidebar_motion =
             MotionMode::from_animations_enabled(self.local_settings.tui.animations);
         let hover_mouse = self.hover_pointer(tui, tui.link_hover.mouse);
+        let control_hover_mouse = self.control_hover_pointer(tui);
         // An input refresh opens a fresh terminal buffer. Carry the outer owner's
         // completed cells through it when only the conversation is being redrawn.
         let backdrop = caller_inset.map(|_| {
@@ -852,6 +853,11 @@ impl App {
                 }
             }
             self.paint_centered_dialog(frame);
+            if let Some(area) = self.control_hover_area(control_hover_mouse) {
+                frame
+                    .buffer
+                    .set_style(area, crate::style::control_hover_style());
+            }
             if virtual_pet
                 && let Some(pet) = self
                     .chat_widget
@@ -1448,6 +1454,7 @@ impl App {
                 }
             }
             if self.chat_widget.no_modal_or_popup_active()
+                && self.chat_widget.mouse_clicks_enabled()
                 && self
                     .chat_widget
                     .empty_state_animation

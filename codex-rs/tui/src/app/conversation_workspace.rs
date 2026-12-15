@@ -305,7 +305,8 @@ impl App {
             if pressed {
                 self.agents_overview.workspace.focus_center();
                 self.cancel_pending_key_chord();
-                if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                if self.chat_widget.mouse_clicks_enabled()
+                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
                     && let Some(view) = &mut self.agents_overview.workspace.view
                 {
                     view.click_row(point);

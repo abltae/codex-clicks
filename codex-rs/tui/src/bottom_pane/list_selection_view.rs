@@ -52,6 +52,7 @@ use super::selection_popup_common::ColumnWidthConfig;
 pub(crate) use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::IndicatorAreas;
+use super::selection_popup_common::IndicatorHit;
 use super::selection_popup_common::IndicatorOptions;
 use super::selection_popup_common::MoreIndicator;
 use super::selection_popup_common::RowsDisplay;
@@ -1018,20 +1019,27 @@ impl ListSelectionView {
         IndicatorOptions::new(display, column_width)
     }
 
-    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never accepts.
-    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+    fn more_indicator_hits(&self, point: ratatui::layout::Position) -> Vec<IndicatorHit> {
         let Some(areas) = self.more_indicator_areas.get() else {
-            return false;
+            return Vec::new();
         };
+        if !areas.above.contains(point) && !areas.below.contains(point) {
+            return Vec::new();
+        }
         let column_width = ColumnWidthConfig::new(self.col_width_mode, self.name_column_width)
             .with_description_layout(self.description_layout);
-        let hits = indicator_hits(
+        indicator_hits(
             areas,
             &self.build_rows(),
             &self.state,
             usize::from(areas.rows.height),
             self.more_indicator_options(column_width),
-        );
+        )
+    }
+
+    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never accepts.
+    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let hits = self.more_indicator_hits((event.column, event.row).into());
         match indicator_click(&mut self.more_indicator_clicks, event, &hits) {
             ClickOutcome::Clicked(MoreIndicator::Above) => self.jump_top(),
             ClickOutcome::Clicked(MoreIndicator::Below) => self.jump_bottom(),
@@ -1378,6 +1386,23 @@ impl BottomPaneView for ListSelectionView {
             || self.handle_tab_bar_mouse(event)
             || self.handle_list_mouse(event)
             || scrollbar.redraw
+    }
+
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.scrollbar
+            .hover_area(point)
+            .or_else(|| {
+                self.more_indicator_hits(point)
+                    .into_iter()
+                    .find(|hit| hit.area.contains(point))
+                    .map(|hit| hit.area)
+            })
+            .or_else(|| {
+                self.tabs_enabled()
+                    .then(|| self.tab_hits.hover_area(point))
+                    .flatten()
+            })
+            .or_else(|| self.row_hover_area(point))
     }
 
     fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {

@@ -161,6 +161,12 @@ pub(crate) fn accent_color_on(background: Option<Color>) -> Color {
     accent_color_for(background_rgb(background))
 }
 
+pub(crate) fn control_hover_style() -> ratatui::style::Style {
+    ratatui::style::Style::default()
+        .add_modifier(ratatui::style::Modifier::REVERSED)
+        .remove_modifier(ratatui::style::Modifier::DIM)
+}
+
 /// Use the terminal foreground when the control is already close to the hover accent.
 pub(crate) fn hover_foreground(foreground: Color, background: Color) -> Option<Color> {
     let background = Some(background);

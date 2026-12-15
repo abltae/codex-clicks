@@ -23,6 +23,7 @@ pub(crate) struct TranscriptOverlay {
     pub(super) highlight_cell: Option<usize>,
     pending_highlight: Option<usize>,
     content_area: Rect,
+    hover: Option<ratatui::layout::Position>,
     cursor: Option<(u16, u16)>,
     notice: Option<String>,
     pending_notice_id: Option<u64>,
@@ -83,6 +84,7 @@ impl TranscriptOverlay {
             highlight_cell: None,
             pending_highlight: None,
             content_area: Rect::default(),
+            hover: None,
             cursor: None,
             notice: None,
             pending_notice_id: None,
@@ -128,6 +130,12 @@ impl TranscriptOverlay {
         if let Some(index) = self.pending_highlight.take() {
             self.view.ensure_entry_visible(&self.cells, index);
             self.view.render(self.content_area, buf, &self.cells);
+        }
+        if let Some(area) = self
+            .hover
+            .and_then(|point| self.disclosure_hover_area(point))
+        {
+            buf.set_style(area, crate::style::control_hover_style());
         }
         let status = Rect::new(
             area.x,
@@ -241,6 +249,34 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn prepare_event(&mut self, tui: &mut tui::Tui, event: &TuiEvent) -> Option<u64> {
+        let hover = match event {
+            TuiEvent::Mouse(mouse)
+                if mouse.modifiers.is_empty()
+                    && matches!(
+                        mouse.kind,
+                        MouseEventKind::Moved
+                            | MouseEventKind::Up(_)
+                            | MouseEventKind::ScrollUp
+                            | MouseEventKind::ScrollDown
+                    )
+                    && !tui.shortcut_hud_contains(*mouse) =>
+            {
+                Some((mouse.column, mouse.row).into())
+            }
+            TuiEvent::Mouse(_) | TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume => {
+                None
+            }
+            TuiEvent::Key(key) if key.kind != KeyEventKind::Release => None,
+            _ => self.hover,
+        };
+        if self
+            .hover
+            .and_then(|point| self.disclosure_hover_area(point))
+            != hover.and_then(|point| self.disclosure_hover_area(point))
+        {
+            tui.frame_requester().schedule_frame();
+        }
+        self.hover = hover;
         let completed_copy = if let Some(completion) = tui.clipboard.poll() {
             let id = completion.0;
             self.finish_pending_copy(completion);
@@ -257,6 +293,18 @@ impl TranscriptOverlay {
                 .schedule_frame_in(crate::tui::TARGET_FRAME_INTERVAL);
         }
         completed_copy
+    }
+
+    fn disclosure_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.view
+            .mouse_clicks_enabled
+            .then(|| {
+                self.view
+                    .disclosure_hover_area(point)
+                    .or_else(|| self.view.activity_body_hover_area(point))
+                    .or_else(|| self.view.prompt_hover_area(point))
+            })
+            .flatten()
     }
 
     pub(crate) fn handle_input(&mut self, tui: &mut tui::Tui, event: TuiEvent) {

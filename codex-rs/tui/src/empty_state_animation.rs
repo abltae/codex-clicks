@@ -93,11 +93,15 @@ impl EmptyStateAnimation {
         was_replaying
     }
 
+    pub(crate) fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.stage.filter(|area| area.contains(point))
+    }
+
     /// Replay only on the drawn blossom; unrelated gestures keep their normal owner.
     pub(crate) fn handle_mouse(&mut self, mouse: MouseEvent) -> bool {
         let inside = self
-            .stage
-            .is_some_and(|stage| stage.contains(Position::new(mouse.column, mouse.row)))
+            .mouse_hover_area(Position::new(mouse.column, mouse.row))
+            .is_some()
             && mouse.modifiers.is_empty();
         match mouse.kind {
             MouseEventKind::Down(MouseButton::Left) if inside => {

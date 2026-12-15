@@ -53,6 +53,15 @@ impl PickerMouse {
 }
 
 impl MultiSelectPicker {
+    pub(super) fn pointer_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.mouse.pointer.hover_area(point, |_, hint| {
+            (
+                self.item_hits(self.mouse.rows_area.get()),
+                self.hint_hits(hint),
+            )
+        })
+    }
+
     pub(super) fn handle_pointer(&mut self, event: MouseEvent) -> bool {
         if self.complete {
             return false;

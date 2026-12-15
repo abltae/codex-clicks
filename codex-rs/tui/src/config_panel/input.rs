@@ -152,6 +152,13 @@ impl BottomPaneView for ConfigPanel {
         }
     }
 
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<ratatui::layout::Rect> {
+        self.editor_opening
+            .is_none()
+            .then(|| self.picker.mouse_hover_area(point))
+            .flatten()
+    }
+
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.handle_pointer(event)
     }

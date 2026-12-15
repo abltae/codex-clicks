@@ -21,20 +21,28 @@ pub(super) enum Hint {
 }
 
 impl SkillsToggleView {
+    pub(super) fn pointer_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.pointer.hover_area(point, |list, hint| {
+            (self.row_hits(list), self.hint_hits(hint))
+        })
+    }
+
+    fn row_hits(&self, area: Rect) -> Vec<crate::bottom_pane::mouse_hits::RowHit> {
+        picker_rows::row_hits_single_line(
+            area,
+            &self.build_rows(),
+            &self.state,
+            usize::from(area.height),
+        )
+    }
+
     pub(super) fn handle_pointer(&mut self, event: MouseEvent) -> bool {
         if self.complete {
             return false;
         }
         let mut pointer = std::mem::take(&mut self.pointer);
         let action = pointer.handle(event, |list_area, hint_area| {
-            let rows = self.build_rows();
-            let row_hits = picker_rows::row_hits_single_line(
-                list_area,
-                &rows,
-                &self.state,
-                usize::from(list_area.height),
-            );
-            (row_hits, self.hint_hits(hint_area))
+            (self.row_hits(list_area), self.hint_hits(hint_area))
         });
         self.pointer = pointer;
         match action {

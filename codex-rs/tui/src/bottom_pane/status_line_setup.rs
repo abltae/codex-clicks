@@ -437,6 +437,10 @@ impl BottomPaneView for StatusLineSetupView {
             .handle_key_event_with_activation_key(key_event, activation_key);
     }
 
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.picker.mouse_hover_area(point)
+    }
+
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.picker.handle_mouse(event)
     }

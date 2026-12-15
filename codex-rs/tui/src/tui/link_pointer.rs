@@ -27,6 +27,7 @@ pub(crate) enum PointerShape {
 #[derive(Default)]
 pub(crate) struct LinkHover {
     pub(crate) mouse: Option<MouseEvent>,
+    pub(crate) controls: bool,
     pub(crate) shape: PointerShape,
     pub(crate) sidebar_divider: bool,
 }
@@ -44,13 +45,20 @@ impl LinkHover {
                     MouseEventKind::Down(_) | MouseEventKind::Drag(_)
                 ))
                 .then_some(*mouse);
+                self.controls = self.mouse.is_some();
             }
             TuiEvent::Key(key) => {
+                if key.kind != crossterm::event::KeyEventKind::Release {
+                    self.controls = false;
+                }
                 if let Some(mouse) = &mut self.mouse {
                     mouse.modifiers = key.modifiers;
                 }
             }
-            TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume => self.mouse = None,
+            TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume => {
+                self.mouse = None;
+                self.controls = false;
+            }
             _ => {}
         }
     }

@@ -5,6 +5,7 @@
 //! clicks.
 
 use crossterm::event::MouseEvent;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 
 use super::ExperimentalFeaturesView;
@@ -62,6 +63,15 @@ impl ExperimentalFeaturesView {
             ListPointerAction::Pressed => true,
             ListPointerAction::Ignored => false,
         }
+    }
+
+    pub(super) fn pointer_hover_area(&self, point: Position) -> Option<Rect> {
+        if self.complete {
+            return None;
+        }
+        self.pointer.hover_area(point, |list, hint| {
+            (self.row_hits(list), self.hint_hits(hint))
+        })
     }
 
     fn row_hits(&self, list_area: Rect) -> Vec<RowHit> {

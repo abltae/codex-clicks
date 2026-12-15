@@ -54,6 +54,27 @@ impl TranscriptView {
                 || self.activity_body_at(point).is_some())
     }
 
+    pub(crate) fn activity_body_hover_area(
+        &self,
+        point: ScreenPosition,
+    ) -> Option<ratatui::layout::Rect> {
+        if !self.mouse_clicks_enabled {
+            return None;
+        }
+        self.activity_body_at(point)?;
+        Some(ratatui::layout::Rect::new(
+            self.area.x,
+            point.y,
+            self.area.width,
+            1,
+        ))
+    }
+
+    pub(crate) fn prompt_hover_area(&self, point: ScreenPosition) -> Option<Rect> {
+        let (area, _) = self.prompt_header_target?;
+        (self.mouse_clicks_enabled && area.contains(point)).then_some(area)
+    }
+
     /// Feed every left-button event; returns the entry a completed plain click landed on.
     pub(super) fn track_activity_click(&mut self, event: MouseEvent) -> Option<EntryKey> {
         if !self.mouse_clicks_enabled {

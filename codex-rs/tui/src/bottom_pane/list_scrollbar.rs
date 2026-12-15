@@ -208,6 +208,21 @@ impl ListScrollbar {
             && (self.hovered || self.drag_grab.is_some() || self.repeat.is_some())
     }
 
+    pub(crate) fn hover_area(&self, point: Position) -> Option<Rect> {
+        if !self.is_visible() {
+            return None;
+        }
+        let geometry = self.geometry.get()?;
+        let (y, height) = match geometry.part_at(point.x, point.y)? {
+            Part::Thumb(_) => {
+                let (start, len) = geometry.thumb();
+                (geometry.track_top() + start, len)
+            }
+            Part::UpArrow | Part::DownArrow | Part::Track(_) => (point.y, 1),
+        };
+        Some(Rect::new(point.x, y, 1, height))
+    }
+
     /// Screen column the bar occupies while visible.
     pub(crate) fn bar_column(&self) -> Option<u16> {
         self.is_visible()

@@ -4,10 +4,16 @@
 use super::*;
 use crossterm::event::MouseEvent;
 use ratatui::layout::Position;
+use ratatui::layout::Rect;
 use std::ops::Range;
 
 // The list leaves one column of padding at its right edge.
 pub(super) const STATUS_COLUMNS_MIN_WIDTH: u16 = 57;
+
+enum PointerTarget {
+    Filter(usize),
+    Row(usize),
+}
 
 pub(super) enum TaskListRow {
     Archived,
@@ -256,47 +262,54 @@ impl AgentsOverviewView {
         self.reconcile_command_center_selection();
     }
 
-    pub(in crate::app) fn click_row(&mut self, point: Position) {
+    fn pointer_target(&self, point: Position) -> Option<(PointerTarget, Rect)> {
         let state = self.state();
         if state.rename_target.is_some()
             || state.help_top.is_some()
             || state.removal.is_some()
             || state.creating_worktree
         {
-            return;
+            return None;
         }
         if !state.editing_metadata()
-            && let Some(&(filter, _)) = state
+            && let Some(&(filter, rect)) = state
                 .filter_hits
                 .iter()
                 .find(|(_, rect)| rect.contains(point))
         {
-            drop(state);
-            self.select_filter(filter);
-            return;
+            return Some((PointerTarget::Filter(filter), rect));
         }
-        let target = state
+        let &(target, rect) = state
             .row_hits
             .iter()
-            .find_map(|(target, rect)| rect.contains(point).then_some(*target));
+            .find(|(_, rect)| rect.contains(point))?;
         drop(state);
         let index = match target {
-            Some(RowTarget::Thread(id)) => self
+            RowTarget::Thread(id) => self
                 .visible_indices()
                 .into_iter()
                 .find(|&index| self.rows[index].thread_id == id),
-            Some(RowTarget::ShowMore) => self.state().more_available().then_some(usize::MAX),
-            Some(RowTarget::Dot(index)) => {
-                self.selectable_indices().contains(&index).then_some(index)
-            }
-            None => None,
+            RowTarget::ShowMore => self.state().more_available().then_some(usize::MAX),
+            RowTarget::Dot(index) => self.selectable_indices().contains(&index).then_some(index),
         };
-        if let Some(index) = index {
-            self.selected = index;
-            self.state().show_more_selected = index == usize::MAX;
-            if self.state().connection_notice.is_none() {
-                self.activate();
+        index.map(|index| (PointerTarget::Row(index), rect))
+    }
+
+    pub(in crate::app) fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.pointer_target(point).map(|(_, area)| area)
+    }
+
+    pub(in crate::app) fn click_row(&mut self, point: Position) {
+        match self.pointer_target(point) {
+            Some((PointerTarget::Filter(filter), _)) => self.select_filter(filter),
+            Some((PointerTarget::Row(index), _)) => {
+                self.selected = index;
+                self.state().show_more_selected = index == usize::MAX;
+                if self.state().connection_notice.is_none() {
+                    self.activate();
+                }
             }
+            None => {}
         }
     }
 

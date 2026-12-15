@@ -17,6 +17,19 @@ pub(crate) fn is_vertical_wheel(event: MouseEvent) -> bool {
 }
 
 impl BottomPane {
+    pub(crate) fn mouse_hover_area(
+        &self,
+        point: ratatui::layout::Position,
+    ) -> Option<ratatui::layout::Rect> {
+        if self.warnings_active() || !self.mouse_clicks_enabled() {
+            return None;
+        }
+        match self.view_stack.last() {
+            Some(view) => view.mouse_hover_area(point),
+            None => self.composer.popup_hover_area(point),
+        }
+    }
+
     /// `tui.mouse_clicks`. Pointer code outside this routing (composer popups, transcript)
     /// should treat clicks, moves and drags as disabled when this is false.
     pub(crate) fn mouse_clicks_enabled(&self) -> bool {

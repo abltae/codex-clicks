@@ -74,6 +74,7 @@ use crate::bottom_pane::mouse_hits::ClickTracker;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::IndicatorAreas;
+use crate::bottom_pane::selection_popup_common::IndicatorHit;
 use crate::bottom_pane::selection_popup_common::IndicatorOptions;
 use crate::bottom_pane::selection_popup_common::MoreIndicator;
 use crate::bottom_pane::selection_popup_common::RowsDisplay;
@@ -401,19 +402,26 @@ impl MultiSelectPicker {
             .counting_rows(|row| row.name != SECTION_BREAK_ROW)
     }
 
-    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never toggles or confirms.
-    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+    fn more_indicator_hits(&self, point: ratatui::layout::Position) -> Vec<IndicatorHit> {
         let Some(areas) = self.more_indicator_areas.get() else {
-            return false;
+            return Vec::new();
         };
+        if !areas.above.contains(point) && !areas.below.contains(point) {
+            return Vec::new();
+        }
         let rows = self.build_rows();
-        let hits = indicator_hits(
+        indicator_hits(
             areas,
             &rows.rows,
             &rows.state,
             usize::from(areas.rows.height),
             Self::more_indicator_options(),
-        );
+        )
+    }
+
+    /// Clicking `↑ N more` / `↓ N more` jumps like Home/End; it never toggles or confirms.
+    fn handle_more_indicator_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        let hits = self.more_indicator_hits((event.column, event.row).into());
         let action = match indicator_click(&mut self.more_indicator_clicks, event, &hits) {
             ClickOutcome::Clicked(MoreIndicator::Above) => ListAction::JumpTop,
             ClickOutcome::Clicked(MoreIndicator::Below) => ListAction::JumpBottom,
@@ -595,6 +603,18 @@ impl BottomPaneView for MultiSelectPicker {
             return true;
         }
         self.handle_more_indicator_mouse(event) || self.handle_pointer(event) || scrollbar.redraw
+    }
+
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.scrollbar
+            .hover_area(point)
+            .or_else(|| {
+                self.more_indicator_hits(point)
+                    .into_iter()
+                    .find(|hit| hit.area.contains(point))
+                    .map(|hit| hit.area)
+            })
+            .or_else(|| self.pointer_hover_area(point))
     }
 
     fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {

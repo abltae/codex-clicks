@@ -79,6 +79,7 @@ use uuid::Uuid;
 mod archive;
 mod catalog;
 mod layout;
+mod mouse;
 mod page_loading;
 mod sources;
 
@@ -766,7 +767,7 @@ async fn run_session_picker_event_loop(
             let _ = repo_filter_tx.send(local_repo_filter_available(&cwd));
         });
     }
-    let alt = AltScreenGuard::enter(tui);
+    let alt = AltScreenGuard::enter(tui)?;
     let mut state = PickerState::new(
         options.backend_id,
         alt.tui.frame_requester(),
@@ -817,6 +818,11 @@ async fn run_session_picker_event_loop(
                 }
                 alt.tui.clipboard.poll();
                 let screen_size = alt.tui.screen_size_for_event(&ev)?;
+                if matches!(&ev, TuiEvent::Key(key) if key.kind != KeyEventKind::Release)
+                    || matches!(&ev, TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume)
+                {
+                    state.clear_pointer();
+                }
                 if alt.tui.dismiss_shortcut_on_input(&ev, &mut state.chord_matcher) { continue; }
                 let ev = if let TuiEvent::Key(key) = ev {
                     let Some(key) = state.route_key_chord(key) else {
@@ -827,7 +833,11 @@ async fn run_session_picker_event_loop(
                     ev
                 };
                 if state.overlay.is_some() {
+                    state.clear_pointer();
                     state.handle_overlay_event(alt.tui, ev)?;
+                    if state.overlay.is_none() && alt.tui.is_alt_screen_active() {
+                        alt.tui.set_mouse_capture(crate::tui::MouseCapture::Enabled)?;
+                    }
                     continue;
                 }
                 match ev {
@@ -851,6 +861,15 @@ async fn run_session_picker_event_loop(
                         draw_picker(alt.tui, &state, screen_size)?;
                         if state.note_transcript_loading_frame_drawn() {
                             state.open_pending_transcript_if_ready();
+                        }
+                    }
+                    TuiEvent::Mouse(mouse) if alt.tui.is_alt_screen_active() => {
+                        if alt.tui.shortcut_hud_contains(mouse) {
+                            state.clear_pointer();
+                            continue;
+                        }
+                        if let Some(selection) = state.handle_mouse(mouse).await? {
+                            return Ok(selection);
                         }
                     }
                     TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
@@ -1135,18 +1154,27 @@ fn sort_key_label(sort_key: ThreadSortKey) -> &'static str {
 /// RAII guard that ensures we leave the alt-screen on scope exit.
 struct AltScreenGuard<'a> {
     tui: &'a mut Tui,
+    mouse_capture: crate::tui::MouseCapture,
 }
 
 impl<'a> AltScreenGuard<'a> {
-    fn enter(tui: &'a mut Tui) -> Self {
-        let _ = tui.enter_alt_screen();
-        Self { tui }
+    fn enter(tui: &'a mut Tui) -> Result<Self> {
+        let mouse_capture = tui.mouse_capture;
+        let guard = Self { tui, mouse_capture };
+        guard.tui.enter_alt_screen()?;
+        if guard.tui.is_alt_screen_active() {
+            guard
+                .tui
+                .set_mouse_capture(crate::tui::MouseCapture::Enabled)?;
+        }
+        Ok(guard)
     }
 }
 
 impl Drop for AltScreenGuard<'_> {
     fn drop(&mut self) {
         let _ = self.tui.leave_alt_screen();
+        let _ = self.tui.set_mouse_capture(self.mouse_capture);
     }
 }
 
@@ -1159,6 +1187,7 @@ struct PickerState {
     copy_on_select_clear_selection: bool,
     mouse_clicks_enabled: bool,
     mouse_scroll_speed: f64,
+    pointer: mouse::PickerPointer,
     bidi_layout: bool,
     // Resolve local filesystem membership once per cwd for each page-loading cycle.
     local_cwd_matches: HashMap<PathBuf, bool>,
@@ -1384,6 +1413,7 @@ impl PickerState {
             copy_on_select: false,
             copy_on_select_clear_selection: false,
             mouse_clicks_enabled: true,
+            pointer: mouse::PickerPointer::default(),
             mouse_scroll_speed: 1.0,
             bidi_layout: false,
             requester,
@@ -1740,33 +1770,9 @@ impl PickerState {
             } /* ^O */ => {
                 self.toggle_density().await;
             }
-            _ if self.keymap.list.accept.is_pressed(key)
-                && !matches!(self.archive_state, archive::ArchiveState::Idle) => {}
             _ if self.keymap.list.accept.is_pressed(key) => {
-                if let Some(row) = self.filtered_rows.get(self.selected) {
-                    let path = row.path.clone();
-                    if let Some(thread_id) = row.thread_id {
-                        if self.status == SessionStatus::Archived {
-                            self.request_unarchive(thread_id, row.backend_id.unwrap_or(self.backend_id));
-                            return Ok(None);
-                        }
-                        return Ok(Some(self.action.selection(SessionTarget {
-                            backend_id: row.backend_id.unwrap_or(self.backend_id),
-                            path,
-                            thread_id,
-                            cwd: row.cwd.clone(),
-                            history_mode: row.history_mode,
-                        })));
-                    }
-                    self.inline_error = Some(match path {
-                        Some(path) => {
-                            format!("Failed to read session metadata from {}", path.display())
-                        }
-                        None => {
-                            String::from("Failed to read session metadata from selected session")
-                        }
-                    });
-                    self.request_frame();
+                if matches!(self.archive_state, archive::ArchiveState::Idle) {
+                    return Ok(self.accept_selected());
                 }
             }
             _ if allow_plain_char_navigation && self.keymap.list.move_up.is_pressed(key) => {
@@ -2418,13 +2424,19 @@ impl PickerState {
     /// The existing `all_rows` are cleared and pagination restarts from the
     /// beginning with the new sort key.
     fn toggle_sort_key(&mut self) {
-        self.sort_key = match self.sort_key {
+        self.set_sort_key(match self.sort_key {
             ThreadSortKey::CreatedAt => ThreadSortKey::UpdatedAt,
             ThreadSortKey::UpdatedAt
             | ThreadSortKey::RecencyAt
             | ThreadSortKey::SectionPosition => ThreadSortKey::CreatedAt,
-        };
-        self.start_initial_load();
+        });
+    }
+
+    fn set_sort_key(&mut self, sort_key: ThreadSortKey) {
+        if self.sort_key != sort_key {
+            self.sort_key = sort_key;
+            self.start_initial_load();
+        }
     }
 
     fn change_filter_mode(&mut self, direction: ToolbarValueDirection) {
@@ -2433,19 +2445,28 @@ impl PickerState {
             self.filter_cwd.as_deref(),
             self.repo_filter_available,
         );
-        if self.filter_mode == next_filter_mode {
-            return;
+        self.set_filter_mode(next_filter_mode);
+    }
+
+    fn set_filter_mode(&mut self, filter_mode: SessionFilterMode) {
+        if self.filter_mode != filter_mode {
+            self.filter_mode = filter_mode;
+            self.start_initial_load();
         }
-        self.filter_mode = next_filter_mode;
-        self.start_initial_load();
     }
 
     fn toggle_status(&mut self) {
-        self.status = match self.status {
+        self.set_status(match self.status {
             SessionStatus::Active => SessionStatus::Archived,
             SessionStatus::Archived => SessionStatus::Active,
-        };
-        self.start_initial_load();
+        });
+    }
+
+    fn set_status(&mut self, status: SessionStatus) {
+        if self.status != status {
+            self.status = status;
+            self.start_initial_load();
+        }
     }
 
     fn active_cwd_filter(&self) -> Option<PathBuf> {
@@ -2736,21 +2757,42 @@ fn search_line(state: &PickerState, width: u16) -> Line<'_> {
     }
 }
 
+#[cfg(test)]
 fn toolbar_for_width(state: &PickerState, width: u16) -> Line<'static> {
-    let toolbar = toolbar_line(state, /*compact*/ false);
-    if toolbar.width() <= usize::from(width) {
+    toolbar_spans_for_width(state, width)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
+type ToolbarSpan = (Span<'static>, Option<mouse::Target>);
+
+#[cfg(test)]
+fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
+    toolbar_spans(state, compact)
+        .into_iter()
+        .map(|(span, _)| span)
+        .collect()
+}
+
+fn toolbar_spans_for_width(state: &PickerState, width: u16) -> Vec<ToolbarSpan> {
+    let fits = |spans: &[ToolbarSpan]| {
+        spans.iter().map(|(span, _)| span.width()).sum::<usize>() <= usize::from(width)
+    };
+    let toolbar = toolbar_spans(state, /*compact*/ false);
+    if fits(&toolbar) {
         return toolbar;
     }
-    let toolbar = toolbar_line(state, /*compact*/ true);
-    if toolbar.width() <= usize::from(width) {
+    let toolbar = toolbar_spans(state, /*compact*/ true);
+    if fits(&toolbar) {
         return toolbar;
     }
     // Keep the control affected by the arrow keys visible when the compact strip cannot fit.
-    let spans = match state.toolbar_focus {
+    match state.toolbar_focus {
         ToolbarControl::Filter => filter_control_spans(state, /*compact*/ true),
         ToolbarControl::Sort => sort_control_spans(state, /*compact*/ true),
         ToolbarControl::Status => vec![
-            "Status:".set_style(secondary_text_style()),
+            ("Status:".set_style(secondary_text_style()), None),
             toolbar_value(
                 match state.status {
                     SessionStatus::Active => "Active",
@@ -2758,13 +2800,13 @@ fn toolbar_for_width(state: &PickerState, width: u16) -> Line<'static> {
                 },
                 /*active*/ true,
                 /*focused*/ true,
+                mouse::Target::Cycle(ToolbarControl::Status),
             ),
         ],
-    };
-    spans.into()
+    }
 }
 
-fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
+fn toolbar_spans(state: &PickerState, compact: bool) -> Vec<ToolbarSpan> {
     let mut spans = Vec::new();
     let separator = if compact && matches!(state.action, SessionPickerAction::Resume) {
         " "
@@ -2772,7 +2814,7 @@ fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
         "   "
     };
     spans.extend(filter_control_spans(state, compact));
-    spans.push(separator.set_style(secondary_text_style()));
+    spans.push((separator.set_style(secondary_text_style()), None));
     if matches!(state.action, SessionPickerAction::Resume) {
         let status_focused = state.toolbar_focus == ToolbarControl::Status;
         if compact {
@@ -2784,71 +2826,79 @@ fn toolbar_line(state: &PickerState, compact: bool) -> Line<'static> {
                 active_status,
                 /*active*/ true,
                 status_focused,
+                mouse::Target::Cycle(ToolbarControl::Status),
             ));
         } else {
-            spans.push("Status: ".set_style(secondary_text_style()));
+            spans.push(("Status: ".set_style(secondary_text_style()), None));
             spans.push(toolbar_value(
                 "Active",
                 state.status == SessionStatus::Active,
                 status_focused,
+                mouse::Target::Status(SessionStatus::Active),
             ));
             spans.push(toolbar_value(
                 "Archived",
                 state.status == SessionStatus::Archived,
                 status_focused,
+                mouse::Target::Status(SessionStatus::Archived),
             ));
         }
-        spans.push(separator.set_style(secondary_text_style()));
+        spans.push((separator.set_style(secondary_text_style()), None));
     }
     spans.extend(sort_control_spans(state, compact));
-    spans.into()
+    spans
 }
 
-fn sort_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>> {
+fn sort_control_spans(state: &PickerState, compact: bool) -> Vec<ToolbarSpan> {
     let sort_focused = state.toolbar_focus == ToolbarControl::Sort;
     if compact {
         return vec![
-            "Sort:".set_style(secondary_text_style()),
+            ("Sort:".set_style(secondary_text_style()), None),
             toolbar_value(
                 sort_key_label(state.sort_key),
                 /*active*/ true,
                 sort_focused,
+                mouse::Target::Cycle(ToolbarControl::Sort),
             ),
         ];
     }
     vec![
-        "Sort: ".set_style(secondary_text_style()),
+        ("Sort: ".set_style(secondary_text_style()), None),
         toolbar_value(
             sort_key_label(ThreadSortKey::UpdatedAt),
             state.sort_key == ThreadSortKey::UpdatedAt,
             sort_focused,
+            mouse::Target::Sort(ThreadSortKey::UpdatedAt),
         ),
         toolbar_value(
             sort_key_label(ThreadSortKey::CreatedAt),
             state.sort_key == ThreadSortKey::CreatedAt,
             sort_focused,
+            mouse::Target::Sort(ThreadSortKey::CreatedAt),
         ),
     ]
 }
 
-fn filter_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>> {
+fn filter_control_spans(state: &PickerState, compact: bool) -> Vec<ToolbarSpan> {
     let filter_focused = state.toolbar_focus == ToolbarControl::Filter;
     if compact || state.filter_cwd.is_none() {
         return vec![
-            "Filter:".set_style(secondary_text_style()),
+            ("Filter:".set_style(secondary_text_style()), None),
             toolbar_value(
                 filter_mode_label(state.filter_mode),
                 /*active*/ true,
                 filter_focused,
+                mouse::Target::Cycle(ToolbarControl::Filter),
             ),
         ];
     }
     let mut values = vec![
-        "Filter: ".set_style(secondary_text_style()),
+        ("Filter: ".set_style(secondary_text_style()), None),
         toolbar_value(
             filter_mode_label(SessionFilterMode::Cwd),
             state.filter_mode == SessionFilterMode::Cwd,
             filter_focused,
+            mouse::Target::Filter(SessionFilterMode::Cwd),
         ),
     ];
     if state.repo_filter_available {
@@ -2856,19 +2906,26 @@ fn filter_control_spans(state: &PickerState, compact: bool) -> Vec<Span<'static>
             filter_mode_label(SessionFilterMode::Repo),
             state.filter_mode == SessionFilterMode::Repo,
             filter_focused,
+            mouse::Target::Filter(SessionFilterMode::Repo),
         ));
     }
     values.push(toolbar_value(
         filter_mode_label(SessionFilterMode::All),
         state.filter_mode == SessionFilterMode::All,
         filter_focused,
+        mouse::Target::Filter(SessionFilterMode::All),
     ));
     values
 }
 
-fn toolbar_value(label: &'static str, active: bool, focused: bool) -> Span<'static> {
+fn toolbar_value(
+    label: &'static str,
+    active: bool,
+    focused: bool,
+    target: mouse::Target,
+) -> ToolbarSpan {
     let value = format!(" {label} ");
-    if active {
+    let span = if active {
         value.set_style(if focused {
             crate::bottom_pane::active_tab_style()
         } else {
@@ -2877,7 +2934,8 @@ fn toolbar_value(label: &'static str, active: bool, focused: bool) -> Span<'stat
         })
     } else {
         value.set_style(secondary_text_style())
-    }
+    };
+    (span, Some(target))
 }
 
 fn filter_mode_label(filter_mode: SessionFilterMode) -> &'static str {
@@ -2893,6 +2951,13 @@ struct PickerFooterHint {
     wide_label: String,
     compact_label: String,
     priority: u8,
+    target: Option<mouse::Target>,
+}
+
+#[derive(Default)]
+struct PickerFooterLine {
+    line: Line<'static>,
+    hits: Vec<(mouse::Target, u16, u16)>,
 }
 
 fn render_picker_footer(
@@ -2912,13 +2977,18 @@ fn render_picker_footer(
         picker_footer_progress_label(state, list_height, area.width),
     );
 
-    let lines = footer_hint_lines(state, area.width);
+    let lines = footer_hint_layout(state, area.width);
     for (idx, line) in lines.into_iter().enumerate() {
         let y = area.y.saturating_add(1 + idx as u16);
         if y >= area.bottom() {
             break;
         }
-        frame.render_widget_ref(&line, Rect::new(area.x, y, area.width, 1));
+        for (target, x, width) in line.hits {
+            state
+                .pointer
+                .record(target, Rect::new(area.x + x, y, width, 1));
+        }
+        frame.render_widget_ref(&line.line, Rect::new(area.x, y, area.width, 1));
     }
 }
 
@@ -3012,7 +3082,23 @@ fn picker_footer_scroll_percent(state: &PickerState, list_height: u16) -> u8 {
     (((skipped_height.min(max_scroll)) as f32 / max_scroll as f32) * 100.0).round() as u8
 }
 
+#[cfg(test)]
 fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
+    footer_hint_layout(state, width)
+        .into_iter()
+        .map(|line| line.line)
+        .collect()
+}
+
+fn footer_hint_layout(state: &PickerState, width: u16) -> Vec<PickerFooterLine> {
+    let ctrl = |c| Some(mouse::Target::Key(KeyCode::Char(c), KeyModifiers::CONTROL));
+    let binding = |hint| match hint {
+        crate::key_hint::ShortcutHint::Single(key) => {
+            let (code, modifiers) = key.parts();
+            Some(mouse::Target::Key(code, modifiers))
+        }
+        crate::key_hint::ShortcutHint::Chord { .. } => None,
+    };
     if state.is_transcript_loading() {
         let hints = [
             PickerFooterHint {
@@ -3020,19 +3106,21 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
                 wide_label: String::from("transcript"),
                 compact_label: String::from("transcript"),
                 priority: 0,
+                target: None,
             },
             PickerFooterHint {
                 key: crate::key_hint::ctrl(KeyCode::Char('c')).display_label(),
                 wide_label: String::from("quit"),
                 compact_label: String::from("quit"),
                 priority: 1,
+                target: ctrl('c'),
             },
         ];
         let line = fit_footer_hints(&hints, FooterHintLabelMode::Wide, width)
             .or_else(|| fit_footer_hints(&hints, FooterHintLabelMode::Compact, width))
             .or_else(|| fit_footer_hints(&hints, FooterHintLabelMode::KeyOnly, width))
             .unwrap_or_default();
-        return vec![line, Line::default()];
+        return vec![line, PickerFooterLine::default()];
     }
 
     let action_label = if state.status == SessionStatus::Archived {
@@ -3067,6 +3155,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: action_label.to_string(),
             compact_label: action_label.to_string(),
             priority: 0,
+            target: binding(accept),
         });
     }
     if !state.filtered_rows.is_empty() && state.archive_shortcut_available() {
@@ -3075,6 +3164,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: String::from("archive"),
             compact_label: String::from("archive"),
             priority: 2,
+            target: ctrl('a'),
         });
     }
     if let Some(cancel) = state.keymap.list.primary_hint(ListAction::Cancel) {
@@ -3083,6 +3173,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: esc_label.to_string(),
             compact_label: esc_compact_label.to_string(),
             priority: 1,
+            target: binding(cancel),
         });
     }
     first_row_hints.extend([
@@ -3091,12 +3182,14 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: ctrl_c_label.to_string(),
             compact_label: ctrl_c_label.to_string(),
             priority: 2,
+            target: ctrl('c'),
         },
         PickerFooterHint {
             key: "tab".to_string(),
             wide_label: String::from("focus sort/filter"),
             compact_label: String::from("focus"),
             priority: 7,
+            target: Some(mouse::Target::Key(KeyCode::Tab, KeyModifiers::NONE)),
         },
     ]);
     let option_keys = [ListAction::MoveLeft, ListAction::MoveRight]
@@ -3111,6 +3204,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: String::from("change option"),
             compact_label: String::from("option"),
             priority: 8,
+            target: None,
         });
     }
     let mut second_row_hints = vec![
@@ -3119,18 +3213,21 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: density_label.to_string(),
             compact_label: density_compact_label.to_string(),
             priority: 3,
+            target: ctrl('o'),
         },
         PickerFooterHint {
             key: crate::key_hint::ctrl(KeyCode::Char('t')).display_label(),
             wide_label: String::from("transcript"),
             compact_label: String::from("preview"),
             priority: 4,
+            target: ctrl('t'),
         },
         PickerFooterHint {
             key: crate::key_hint::ctrl(KeyCode::Char('e')).display_label(),
             wide_label: String::from("expand"),
             compact_label: String::from("exp"),
             priority: 6,
+            target: ctrl('e'),
         },
     ];
     let browse_keys = [ListAction::MoveUp, ListAction::MoveDown]
@@ -3145,6 +3242,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
             wide_label: String::from("browse"),
             compact_label: String::from("browse"),
             priority: 5,
+            target: None,
         });
     }
 
@@ -3154,7 +3252,7 @@ fn footer_hint_lines(state: &PickerState, width: u16) -> Vec<Line<'static>> {
     ]
 }
 
-fn hint_line_for_row(hints: &[PickerFooterHint], width: u16) -> Line<'static> {
+fn hint_line_for_row(hints: &[PickerFooterHint], width: u16) -> PickerFooterLine {
     if width >= FOOTER_COMPACT_BREAKPOINT
         && let Some(line) = fit_footer_hints(hints, FooterHintLabelMode::Wide, width)
     {
@@ -3178,7 +3276,7 @@ fn hint_line_for_row(hints: &[PickerFooterHint], width: u16) -> Line<'static> {
             }
         }
     }
-    Line::default()
+    PickerFooterLine::default()
 }
 
 fn render_transcript_loading_overlay(frame: &mut crate::custom_terminal::Frame, area: Rect) {
@@ -3250,7 +3348,7 @@ fn fit_footer_hints(
     hints: &[PickerFooterHint],
     mode: FooterHintLabelMode,
     width: u16,
-) -> Option<Line<'static>> {
+) -> Option<PickerFooterLine> {
     let hint_refs = hints.iter().collect::<Vec<_>>();
     fit_footer_hint_refs(&hint_refs, mode, width)
 }
@@ -3259,7 +3357,7 @@ fn fit_footer_hint_refs(
     hints: &[&PickerFooterHint],
     mode: FooterHintLabelMode,
     width: u16,
-) -> Option<Line<'static>> {
+) -> Option<PickerFooterLine> {
     let gap_width = FOOTER_HINT_GAP;
     if footer_hints_width(hints, mode, gap_width) > width as usize {
         return None;
@@ -3269,22 +3367,35 @@ fn fit_footer_hint_refs(
         " ".repeat(FOOTER_HINT_LEFT_PADDING)
             .set_style(footer_hint_label_style()),
     ];
+    let mut hits = Vec::new();
+    let mut x = FOOTER_HINT_LEFT_PADDING;
     for (idx, hint) in hints.iter().enumerate() {
         if idx > 0 {
             spans.push(" ".repeat(gap_width).set_style(footer_hint_label_style()));
+            x += gap_width;
         }
-        spans.extend(crate::key_hint::key_label_spans(&hint.key));
+        let key_spans = crate::key_hint::key_label_spans(&hint.key);
+        let start = x;
+        x += key_spans.iter().map(Span::width).sum::<usize>();
+        spans.extend(key_spans);
         let label = match mode {
             FooterHintLabelMode::Wide => Some(hint.wide_label.as_str()),
             FooterHintLabelMode::Compact => Some(hint.compact_label.as_str()),
             FooterHintLabelMode::KeyOnly => None,
         };
         if let Some(label) = label {
+            x += 1 + label.width();
             spans.push(" ".set_style(footer_hint_label_style()));
             spans.push(label.to_string().set_style(footer_hint_label_style()));
         }
+        if let Some(target) = hint.target {
+            hits.push((target, start as u16, (x - start) as u16));
+        }
     }
-    Some(spans.into())
+    Some(PickerFooterLine {
+        line: spans.into(),
+        hits,
+    })
 }
 
 fn footer_hints_width(
@@ -3340,6 +3451,10 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
             .saturating_sub(u16::from(show_more_below)),
     );
     if show_more_above {
+        state.pointer.record(
+            mouse::Target::PageUp,
+            Rect::new(area.x, area.y, 6.min(area.width), 1),
+        );
         frame.render_widget_ref(
             &more_line("↑ more"),
             Rect::new(area.x, area.y, area.width, 1),
@@ -3353,6 +3468,7 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
             break;
         }
         let row_idx = start + idx;
+        let row_top = y;
         let is_selected = row_idx == state.selected;
         let is_expanded = is_selected
             && row.thread_id.is_some()
@@ -3368,6 +3484,12 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
             }
             frame.render_widget_ref(&line, Rect::new(area.x, y, area.width, 1));
             y = y.saturating_add(1);
+        }
+        if let Some(thread_id) = row.thread_id {
+            state.pointer.record(
+                mouse::Target::Session(row.backend_id.unwrap_or(state.backend_id), thread_id),
+                Rect::new(area.x, row_top, area.width, y - row_top),
+            );
         }
         if state.density == SessionListDensity::Comfortable
             && y < content_area.y.saturating_add(content_area.height)
@@ -3394,6 +3516,15 @@ fn render_list(frame: &mut crate::custom_terminal::Frame, area: Rect, state: &Pi
         } else {
             "↓ more"
         };
+        state.pointer.record(
+            mouse::Target::PageDown,
+            Rect::new(
+                area.x,
+                area.bottom() - 1,
+                (label.width() as u16).min(area.width),
+                1,
+            ),
+        );
         frame.render_widget_ref(
             &more_line(label),
             Rect::new(

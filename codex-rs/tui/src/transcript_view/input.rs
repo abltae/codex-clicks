@@ -418,6 +418,7 @@ impl TranscriptView {
         }
         let point = ScreenPosition::new(event.column, event.row);
         if mode == MouseMode::Interactive
+            && self.mouse_clicks_enabled
             && event.kind == MouseEventKind::Down(MouseButton::Left)
             && event.modifiers.is_empty()
             && let Some((area, key)) = self.prompt_header_target

@@ -13,7 +13,7 @@ use super::render_list;
 use super::render_picker_footer;
 use super::render_transcript_loading_overlay;
 use super::search_line;
-use super::toolbar_for_width;
+use super::toolbar_spans_for_width;
 
 pub(super) struct PickerAreas {
     header: Rect,
@@ -51,6 +51,7 @@ pub(super) fn areas(area: Rect) -> PickerAreas {
 }
 
 pub(super) fn render(frame: &mut crate::custom_terminal::Frame, state: &PickerState) {
+    state.pointer.begin_frame();
     let PickerAreas {
         header,
         toolbar,
@@ -68,7 +69,22 @@ pub(super) fn render(frame: &mut crate::custom_terminal::Frame, state: &PickerSt
     };
     frame.render_widget_ref(&Line::from(state.action.title().bold()), chrome(header));
     let toolbar = chrome(toolbar);
-    frame.render_widget_ref(&toolbar_for_width(state, toolbar.width), toolbar);
+    let mut x = toolbar.x;
+    let line: Line = toolbar_spans_for_width(state, toolbar.width)
+        .into_iter()
+        .map(|(span, target)| {
+            let width = span.width() as u16;
+            if let Some(target) = target {
+                state.pointer.record(
+                    target,
+                    Rect::new(x, toolbar.y, width, toolbar.height).intersection(toolbar),
+                );
+            }
+            x += width;
+            span
+        })
+        .collect();
+    frame.render_widget_ref(&line, toolbar);
     let search = chrome(search);
     frame.render_widget_ref(&search_line(state, search.width), search);
     let list = Rect::new(
@@ -77,9 +93,13 @@ pub(super) fn render(frame: &mut crate::custom_terminal::Frame, state: &PickerSt
         list_viewport_width(list.width),
         list.height,
     );
+    state.pointer.record_list(list);
     render_list(frame, list, state);
     if state.is_transcript_loading() {
         render_transcript_loading_overlay(frame, list);
     }
     render_picker_footer(frame, footer, state, list.height);
+    if state.mouse_clicks_enabled && !state.is_transcript_loading() {
+        state.pointer.paint(frame.buffer);
+    }
 }

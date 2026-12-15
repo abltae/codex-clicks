@@ -56,6 +56,14 @@ pub(crate) struct TabBarHits {
 }
 
 impl TabBarHits {
+    pub(crate) fn hover_area(&self, point: Position) -> Option<Rect> {
+        self.regions
+            .borrow()
+            .iter()
+            .map(|(_, area)| *area)
+            .find(|area| area.contains(point))
+    }
+
     /// Replace the clickable regions with the ones just painted (empty when no strip is shown).
     pub(crate) fn record(&self, regions: Vec<(usize, Rect)>) {
         *self.regions.borrow_mut() = regions;

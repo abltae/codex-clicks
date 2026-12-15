@@ -98,6 +98,23 @@ impl<A: Copy + PartialEq> ListPointer<A> {
         self.hint_area.get()
     }
 
+    pub(crate) fn hover_area(
+        &self,
+        point: Position,
+        targets: impl FnOnce(Rect, Rect) -> (Vec<RowHit>, Vec<(A, Rect)>),
+    ) -> Option<Rect> {
+        let list = self.list_area.get();
+        let hint = self.hint_area.get();
+        if !list.contains(point) && !hint.contains(point) {
+            return None;
+        }
+        let (rows, hints) = targets(list, hint);
+        rows.into_iter()
+            .map(|hit| hit.area)
+            .chain(hints.into_iter().map(|(_, area)| area))
+            .find(|area| area.contains(point))
+    }
+
     /// Classify `event`. Call `targets` lazily only for button events, so plain motion stays cheap.
     pub(crate) fn handle(
         &mut self,

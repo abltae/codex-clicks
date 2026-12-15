@@ -2526,6 +2526,80 @@ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Res
 }
 
 #[tokio::test]
+async fn mouse_hover_repaints_picker_rows_and_keyboard_clears_them() -> Result<()> {
+    use crate::bottom_pane::SelectionItem;
+    use crate::bottom_pane::SelectionViewParams;
+    use ratatui::style::Modifier;
+
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = tui.terminal.size()?;
+    app.chat_widget.show_selection_view(SelectionViewParams {
+        items: ["First choice", "Second choice"]
+            .into_iter()
+            .map(|name| SelectionItem {
+                name: name.into(),
+                ..Default::default()
+            })
+            .collect(),
+        ..SelectionViewParams::picker()
+    });
+    app.render_owned_transcript(&mut tui, size)?;
+    let text = buffer_text(tui.terminal.previous_buffer());
+    let (row, column) = text
+        .lines()
+        .enumerate()
+        .find_map(|(row, line)| {
+            line.find("Second choice")
+                .map(|column| (row as u16, column as u16))
+        })
+        .expect("rendered picker choice");
+    let point = (column, row);
+    let idle = tui.terminal.previous_buffer()[point].modifier;
+    let mut redraws = crate::tui::test_support::record_frame_requests(&mut tui);
+    while redraws.try_recv().is_ok() {}
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        mouse(MouseEventKind::Moved, column, row),
+    )
+    .await?;
+    assert!(redraws.try_recv().is_ok());
+    app.render_owned_transcript(&mut tui, size)?;
+    assert!(
+        tui.terminal.previous_buffer()[point]
+            .modifier
+            .contains(Modifier::REVERSED)
+    );
+    app.handle_tui_event(&mut tui, &mut server, mouse(MouseEventKind::Moved, 0, 0))
+        .await?;
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(tui.terminal.previous_buffer()[point].modifier, idle);
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        mouse(MouseEventKind::Moved, column, row),
+    )
+    .await?;
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(crossterm::event::KeyEvent::new(
+            crossterm::event::KeyCode::Home,
+            KeyModifiers::NONE,
+        )),
+    )
+    .await?;
+    app.render_owned_transcript(&mut tui, size)?;
+    assert_eq!(tui.terminal.previous_buffer()[point].modifier, idle);
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn clickable_transcript_foreground_follows_mouse_motion() -> Result<()> {
     use ratatui::style::Stylize;
 

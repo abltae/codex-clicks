@@ -628,6 +628,10 @@ impl BottomPaneView for ApprovalOverlay {
         }
     }
 
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.list.mouse_hover_area(point)
+    }
+
     /// Clicking an option is the same as pressing the accept key on it.
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         let handled = self.list.handle_mouse(event);

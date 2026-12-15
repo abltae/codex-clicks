@@ -51,6 +51,18 @@ impl ListMouseState {
 }
 
 impl ListSelectionView {
+    pub(super) fn row_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        let rendered = self.mouse.rendered.get()?;
+        if !rendered.area.contains(point) {
+            return None;
+        }
+        let hits = self.row_hits(rendered);
+        let index = self.enabled_row_at(&hits, point.x, point.y)?;
+        hits.into_iter()
+            .find(|hit| hit.index == index && hit.area.contains(point))
+            .map(|hit| hit.area)
+    }
+
     pub(super) fn handle_list_mouse(&mut self, event: MouseEvent) -> bool {
         let Some(rendered) = self.mouse.rendered.get() else {
             self.mouse.clicks.reset();

@@ -99,6 +99,15 @@ impl ChatWidget {
         self.local_settings.tui.mouse_clicks
     }
 
+    pub(crate) fn mouse_hover_area(
+        &self,
+        point: ratatui::layout::Position,
+    ) -> Option<ratatui::layout::Rect> {
+        self.mouse_clicks_enabled()
+            .then(|| self.bottom_pane.mouse_hover_area(point))
+            .flatten()
+    }
+
     fn sync_mouse_clicks(&mut self) {
         let enabled = self.mouse_clicks_enabled();
         self.bottom_pane.set_mouse_clicks_enabled(enabled);

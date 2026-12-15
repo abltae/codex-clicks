@@ -41,21 +41,27 @@ pub(super) type OverlayPointer = ListPointer<Extra>;
 const CONFIRM_ROWS: usize = 2;
 
 impl RequestUserInputOverlay {
+    pub(super) fn pointer_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.pointer
+            .hover_area(point, |list, notes| self.pointer_hits(list, notes))
+    }
+
+    fn pointer_hits(&self, list: Rect, notes: Rect) -> (Vec<RowHit>, Vec<(Extra, Rect)>) {
+        if self.confirm_unanswered_active() {
+            (self.confirm_row_hits(list), Vec::new())
+        } else {
+            let notes = (self.focus == Focus::Options && !notes.is_empty())
+                .then_some((Extra::Notes, notes));
+            (self.option_hits(list), notes.into_iter().collect())
+        }
+    }
+
     pub(super) fn handle_pointer(&mut self, event: MouseEvent) -> bool {
         if self.done {
             return false;
         }
         let mut pointer = std::mem::take(&mut self.pointer);
-        let action = pointer.handle(event, |list_area, notes_area| {
-            if self.confirm_unanswered_active() {
-                (self.confirm_row_hits(list_area), Vec::new())
-            } else {
-                let notes =
-                    (self.focus == Focus::Options && notes_area.width > 0 && notes_area.height > 0)
-                        .then_some((Extra::Notes, notes_area));
-                (self.option_hits(list_area), notes.into_iter().collect())
-            }
-        });
+        let action = pointer.handle(event, |list, notes| self.pointer_hits(list, notes));
         self.pointer = pointer;
         match action {
             ListPointerAction::Wheel(delta) => {

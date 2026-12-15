@@ -180,6 +180,18 @@ impl ChatComposer {
         }
     }
 
+    pub(in crate::bottom_pane) fn popup_hover_area(&self, point: Position) -> Option<Rect> {
+        let area = self.popups.pointer.area.get();
+        if self.popups.pointer.clicks_disabled || !area.contains(point) {
+            return None;
+        }
+        let rows = self.popups.active.rows()?;
+        rows.row_hits(area)
+            .into_iter()
+            .find(|hit| hit.area.contains(point) && rows.row_selectable(hit.index))
+            .map(|hit| hit.area)
+    }
+
     /// Highlight a selectable row; returns whether the highlight moved.
     fn select_popup_row(&mut self, index: usize) -> bool {
         let Some(rows) = self.popups.active.rows_mut() else {

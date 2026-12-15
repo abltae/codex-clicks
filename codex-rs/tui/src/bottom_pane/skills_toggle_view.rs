@@ -248,6 +248,10 @@ impl BottomPaneView for SkillsToggleView {
         }
     }
 
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        self.pointer_hover_area(point)
+    }
+
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         self.handle_pointer(event)
     }

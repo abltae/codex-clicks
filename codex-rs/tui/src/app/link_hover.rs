@@ -31,10 +31,12 @@ use crate::tui::TuiEvent;
 impl App {
     pub(super) fn observe_pointer(&self, tui: &mut Tui, event: &TuiEvent) {
         let previous = tui.link_hover.mouse;
+        let previous_control = self.control_hover_pointer(tui);
         let previous_position = tui.link_hover.position();
         tui.link_hover.observe(event);
         let current = tui.link_hover.mouse;
-        if previous == current {
+        let current_control = self.control_hover_pointer(tui);
+        if previous == current && previous_control == current_control {
             return;
         }
         let current_position = tui.link_hover.position();
@@ -47,8 +49,71 @@ impl App {
                 .any(|point| self.transcript_view.has_document_link_at(point))
             || self.hover_target_area(self.hover_pointer(tui, previous), buffer)
                 != self.hover_target_area(self.hover_pointer(tui, current), buffer)
+            || self.control_hover_area(previous_control) != self.control_hover_area(current_control)
         {
             tui.frame_requester().schedule_frame();
+        }
+    }
+
+    pub(super) fn control_hover_pointer(&self, tui: &Tui) -> Option<MouseEvent> {
+        tui.link_hover.mouse.filter(|mouse| {
+            tui.link_hover.controls
+                && tui.is_owned_screen()
+                && self.overlay.is_none()
+                && !tui.shortcut_hud_contains(*mouse)
+                && self.pane_resize.is_none()
+        })
+    }
+
+    pub(super) fn control_hover_area(&self, mouse: Option<MouseEvent>) -> Option<Rect> {
+        let mouse = mouse.filter(|mouse| mouse.modifiers.is_empty())?;
+        if !self.chat_widget.mouse_clicks_enabled() {
+            return None;
+        }
+        let point = Position::new(mouse.column, mouse.row);
+        if self.sidebar().is_some_and(|pane| pane.close.is_some()) {
+            return self
+                .conversation_frame
+                .close_buttons
+                .iter()
+                .copied()
+                .find(|area| area.contains(point));
+        }
+        if self.agents_overview.workspace.is_open()
+            && !self.chat_widget.has_active_view()
+            && let Some(area) = self
+                .agents_overview
+                .workspace
+                .view
+                .as_ref()
+                .and_then(|view| view.mouse_hover_area(point))
+        {
+            return Some(area);
+        }
+        if (!self.reconnect.offline
+            || self
+                .chat_widget
+                .active_view_accepts_input_when_disconnected())
+            && let Some(area) = self.chat_widget.mouse_hover_area(point)
+        {
+            return Some(area);
+        }
+        if self.chat_widget.no_modal_or_popup_active() {
+            self.transcript_view
+                .prompt_hover_area(point)
+                .or_else(|| self.transcript_view.activity_body_hover_area(point))
+                .or_else(|| {
+                    self.chat_widget
+                        .empty_state_animation
+                        .borrow()
+                        .mouse_hover_area(point)
+                })
+        } else if self.chat_widget.has_active_modal()
+            && self.chat_widget.centered_dialog().is_none()
+        {
+            self.transcript_view.activity_body_hover_area(point)
+        } else {
+            None
         }
     }
 
@@ -80,6 +145,7 @@ impl App {
         if !passive {
             // Inline approvals allow disclosure in the transcript above the prompt.
             if mouse.modifiers.is_empty()
+                && self.chat_widget.mouse_clicks_enabled()
                 && (ordinary_input
                     || (self.chat_widget.has_active_modal()
                         && self.chat_widget.centered_dialog().is_none()))
@@ -281,6 +347,7 @@ impl App {
                     .hover_pointer(tui, tui.link_hover.mouse)
                     .is_some_and(|mouse| {
                         mouse.modifiers.is_empty()
+                            && self.chat_widget.mouse_clicks_enabled()
                             && self
                                 .transcript_view
                                 .is_disclosure_target(Position::new(mouse.column, mouse.row))

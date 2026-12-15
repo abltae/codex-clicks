@@ -186,6 +186,12 @@ impl BottomPaneView for UserVerificationView {
         }
     }
 
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        matches!(self.state, UserVerificationState::Prompt)
+            .then(|| self.list.mouse_hover_area(point))
+            .flatten()
+    }
+
     /// Clicking an option is the same as pressing the accept key on it.
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
         if !matches!(self.state, UserVerificationState::Prompt) {

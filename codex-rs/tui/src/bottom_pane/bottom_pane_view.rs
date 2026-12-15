@@ -56,6 +56,10 @@ pub(crate) trait BottomPaneView: Renderable {
         false
     }
 
+    fn mouse_hover_area(&self, _point: ratatui::layout::Position) -> Option<ratatui::layout::Rect> {
+        None
+    }
+
     /// Handle a configured action while preserving the physical key that triggered it.
     fn handle_key_event_with_activation_key(
         &mut self,
