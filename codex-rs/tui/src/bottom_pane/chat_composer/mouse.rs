@@ -142,6 +142,9 @@ impl ChatComposer {
 
     /// Dispatch after preparation and rendering have refreshed the viewport.
     pub(crate) fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(handled) = self.handle_popup_mouse(event) {
+            return handled;
+        }
         if self
             .draft
             .textarea

@@ -186,6 +186,34 @@ impl WidgetRef for &FileSearchPopup {
     }
 }
 
+impl super::chat_composer::PopupRows for FileSearchPopup {
+    fn row_hits(&self, area: Rect) -> Vec<super::mouse_hits::RowHit> {
+        // Single-line row geometry depends only on the row count, not on the truncated labels.
+        let rows: Vec<GenericDisplayRow> = self
+            .matches
+            .iter()
+            .map(|_| GenericDisplayRow::default())
+            .collect();
+        super::picker_rows::row_hits_single_line(area, &rows, &self.state, MAX_POPUP_ROWS)
+    }
+
+    fn row_count(&self) -> usize {
+        self.matches.len()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.state.selected_idx
+    }
+
+    fn select_row(&mut self, index: usize) {
+        let len = self.matches.len();
+        if index < len {
+            self.state.selected_idx = Some(index);
+            self.state.ensure_visible(len, len.min(MAX_POPUP_ROWS));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

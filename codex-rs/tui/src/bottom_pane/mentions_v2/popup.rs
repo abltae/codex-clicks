@@ -11,6 +11,7 @@ use super::candidate::Selection;
 use super::filter::filtered_candidates;
 use super::render::POPUP_HEIGHT;
 use super::render::render_popup;
+use super::render::row_hits;
 use super::search_mode::SearchMode;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
 use crate::bottom_pane::scroll_state::ScrollState;
@@ -124,6 +125,28 @@ impl WidgetRef for Popup {
             self.search_mode,
             &self.query,
         );
+    }
+}
+
+impl crate::bottom_pane::chat_composer::PopupRows for Popup {
+    fn row_hits(&self, area: Rect) -> Vec<crate::bottom_pane::mouse_hits::RowHit> {
+        row_hits(area, &self.rows, &self.state, self.search_mode, &self.query)
+    }
+
+    fn row_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.state.selected_idx
+    }
+
+    fn select_row(&mut self, index: usize) {
+        let len = self.rows.len();
+        if index < len {
+            self.state.selected_idx = Some(index);
+            self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+        }
     }
 }
 

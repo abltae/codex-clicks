@@ -2191,6 +2191,11 @@ impl BottomPane {
         handled
     }
 
+    /// Input produced by clicking a composer popup row, to be routed like a key event's result.
+    pub(crate) fn take_composer_popup_input_result(&mut self) -> Option<InputResult> {
+        self.composer.take_popup_input_result()
+    }
+
     pub(crate) fn show_view(&mut self, view: Box<dyn BottomPaneView>) {
         self.push_view(view);
     }

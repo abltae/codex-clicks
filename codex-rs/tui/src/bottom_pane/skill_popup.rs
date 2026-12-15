@@ -309,6 +309,38 @@ impl WidgetRef for SkillPopup {
     }
 }
 
+impl super::chat_composer::PopupRows for SkillPopup {
+    fn row_hits(&self, area: Rect) -> Vec<super::mouse_hits::RowHit> {
+        // Mirrors `render_ref`: the last line holds the hint when there is room for it.
+        let list_area = if area.height > 1 {
+            Rect {
+                height: area.height - 1,
+                ..area
+            }
+        } else {
+            area
+        };
+        let rows = self.rows_from_matches(self.filtered());
+        super::picker_rows::row_hits_single_line(list_area, &rows, &self.state, MAX_POPUP_ROWS)
+    }
+
+    fn row_count(&self) -> usize {
+        self.filtered_items().len()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.state.selected_idx
+    }
+
+    fn select_row(&mut self, index: usize) {
+        let len = self.filtered_items().len();
+        if index < len {
+            self.state.selected_idx = Some(index);
+            self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+        }
+    }
+}
+
 fn skill_popup_hint_line() -> Line<'static> {
     Line::from(vec![
         key_hint::plain(KeyCode::Enter).into(),

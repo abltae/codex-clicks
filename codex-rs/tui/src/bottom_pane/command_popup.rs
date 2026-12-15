@@ -13,6 +13,7 @@ use super::selection_popup_common::ColumnWidthMode;
 use super::selection_popup_common::GenericDisplayRow;
 use super::selection_popup_common::measure_rows_height_with_col_width_mode;
 use super::selection_popup_common::render_rows_with_col_width_mode;
+use super::selection_popup_common::row_hits_with_col_width_mode;
 use super::slash_commands::BuiltinCommandFlags;
 use super::slash_commands::CommandMatch;
 use super::slash_commands::ServiceTierCommand;
@@ -376,6 +377,43 @@ impl WidgetRef for CommandPopup {
             "no matches",
             COMMAND_COLUMN_WIDTH,
         );
+    }
+}
+
+impl super::chat_composer::PopupRows for CommandPopup {
+    fn row_hits(&self, area: Rect) -> Vec<super::mouse_hits::RowHit> {
+        let rows = self.rows_from_matches(self.filtered());
+        let mut hits = row_hits_with_col_width_mode(
+            area,
+            &rows,
+            &self.state,
+            MAX_POPUP_ROWS,
+            COMMAND_COLUMN_WIDTH,
+        );
+        hits.retain(|hit| rows.get(hit.index).is_some_and(|row| !row.is_disabled));
+        hits
+    }
+
+    fn row_count(&self) -> usize {
+        self.filtered_items().len()
+    }
+
+    fn selected_row(&self) -> Option<usize> {
+        self.state.selected_idx
+    }
+
+    fn row_selectable(&self, index: usize) -> bool {
+        self.filtered_items()
+            .get(index)
+            .is_some_and(|item| self.unavailable_reason(item).is_none())
+    }
+
+    fn select_row(&mut self, index: usize) {
+        let len = self.filtered_items().len();
+        if index < len {
+            self.state.selected_idx = Some(index);
+            self.state.ensure_visible(len, MAX_POPUP_ROWS.min(len));
+        }
     }
 }
 

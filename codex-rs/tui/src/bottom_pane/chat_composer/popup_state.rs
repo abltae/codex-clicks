@@ -99,6 +99,7 @@ pub(super) struct PopupState {
     pub(super) dismissed_file_token: Option<DismissedToken>,
     pub(super) current_file_query: Option<String>,
     pub(super) dismissed_mention_token: Option<DismissedToken>,
+    pub(super) pointer: super::popup_mouse::PopupPointer,
 }
 
 impl PopupState {

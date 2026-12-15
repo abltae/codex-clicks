@@ -448,6 +448,8 @@ mod mouse;
 pub(crate) use mouse::ClipboardPasteTarget;
 mod passive_hints;
 mod paste_input;
+mod popup_mouse;
+pub(super) use popup_mouse::PopupRows;
 mod popup_state;
 mod reconnect;
 pub(crate) use reconnect::DisconnectedCommandState;
@@ -4770,6 +4772,7 @@ impl ChatComposer {
             footer: footer_rect,
         } = self.layout_with_options(area, options);
         self.render_status_surface(status, buf, options);
+        self.popups.pointer.set_area(Rect::default());
         if self.popups.active.is_above_composer()
             && options.command_popup_placement != CommandPopupPlacement::Hidden
         {
@@ -4803,6 +4806,7 @@ impl ChatComposer {
             };
             // Overlay rows must erase both glyphs and styles from the transcript underneath.
             ratatui::widgets::Clear.render(popup_rect, buf);
+            self.popups.pointer.set_area(popup_rect);
             match &self.popups.active {
                 ActivePopup::Command(popup) => popup.render_ref(popup_rect, buf),
                 ActivePopup::Argument(popup) => popup.render_ref(popup_rect, buf),

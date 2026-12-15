@@ -23,6 +23,7 @@ use super::candidate::SearchResult;
 use super::candidate::Selection;
 use super::footer::render_footer;
 use super::search_mode::SearchMode;
+use crate::bottom_pane::mouse_hits::RowHit;
 use crate::bottom_pane::picker_style::render_scroll_indicators;
 use crate::bottom_pane::picker_style::selection_style;
 use crate::bottom_pane::popup_consts::MAX_POPUP_ROWS;
@@ -44,13 +45,59 @@ pub(super) fn render_popup(
     search_mode: SearchMode,
     query: &str,
 ) {
+    render_popup_with_hits(
+        area,
+        buf,
+        rows,
+        state,
+        empty_message,
+        search_mode,
+        query,
+        /*hits*/ None,
+    );
+}
+
+/// Screen rectangles of the result rows `render_popup` paints for the same inputs.
+pub(super) fn row_hits(
+    area: Rect,
+    rows: &[SearchResult],
+    state: &ScrollState,
+    search_mode: SearchMode,
+    query: &str,
+) -> Vec<RowHit> {
+    let mut hits = Vec::new();
+    let mut scratch = Buffer::empty(area);
+    render_popup_with_hits(
+        area,
+        &mut scratch,
+        rows,
+        state,
+        "",
+        search_mode,
+        query,
+        Some(&mut hits),
+    );
+    hits
+}
+
+#[allow(clippy::too_many_arguments)]
+fn render_popup_with_hits(
+    area: Rect,
+    buf: &mut Buffer,
+    rows: &[SearchResult],
+    state: &ScrollState,
+    empty_message: &str,
+    search_mode: SearchMode,
+    query: &str,
+    hits: Option<&mut Vec<RowHit>>,
+) {
     ratatui::widgets::Clear.render(area, buf);
     if area.is_empty() {
         return;
     }
     // At very short heights, retain the selected result before adding controls.
     if area.height < 4 {
-        render_rows(area, buf, rows, state, empty_message);
+        render_rows_with_hits(area, buf, rows, state, empty_message, hits);
         return;
     }
 
@@ -111,7 +158,7 @@ pub(super) fn render_popup(
         usize::from(inset(search).width),
     )
     .render(inset(search), buf);
-    let rendered = render_rows(list, buf, rows, state, empty_message);
+    let rendered = render_rows_with_hits(list, buf, rows, state, empty_message, hits);
     if above.height > 0 && below.height > 0 {
         render_scroll_indicators(
             Rect {
@@ -133,12 +180,24 @@ pub(super) fn render_popup(
     );
 }
 
+#[cfg(test)]
 fn render_rows(
     area: Rect,
     buf: &mut Buffer,
     rows: &[SearchResult],
     state: &ScrollState,
     empty_message: &str,
+) -> RenderedRows {
+    render_rows_with_hits(area, buf, rows, state, empty_message, /*hits*/ None)
+}
+
+fn render_rows_with_hits(
+    area: Rect,
+    buf: &mut Buffer,
+    rows: &[SearchResult],
+    state: &ScrollState,
+    empty_message: &str,
+    mut hits: Option<&mut Vec<RowHit>>,
 ) -> RenderedRows {
     if area.is_empty() {
         return RenderedRows::default();
@@ -188,6 +247,12 @@ fn render_rows(
             },
             buf,
         );
+        if let Some(hits) = hits.as_deref_mut() {
+            hits.push(RowHit {
+                index: idx,
+                area: Rect::new(area.x, cur_y, area.width, 1),
+            });
+        }
         cur_y = cur_y.saturating_add(/*rhs*/ 1);
     }
     RenderedRows {
