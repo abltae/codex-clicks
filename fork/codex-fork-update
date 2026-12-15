@@ -23,6 +23,7 @@
 #   CODEX_HOME            official Codex home     (~/.codex)
 #   FORK_TEST_PACKAGE     crate to test           (codex-tui)
 #   FORK_TEST_FILTER      test name filter        (mouse)
+#   RUST_MIN_STACK        test thread stack bytes (25165824)
 #   FORK_CARGO_TARGET_DIR cargo target dir        (<build wt>/codex-rs/target)
 #   FORK_CARGO_JOBS       cargo -j value          (cargo default)
 #   FORK_KEEP_RELEASES    releases to keep        (3)
@@ -45,6 +46,7 @@ UPSTREAM=${CODEX_FORK_UPSTREAM:-upstream}
 OFFICIAL_DIR=${CODEX_HOME:-$HOME/.codex}/packages/standalone
 TEST_PACKAGE=${FORK_TEST_PACKAGE:-codex-tui}
 TEST_FILTER=${FORK_TEST_FILTER:-mouse}
+TEST_MIN_STACK=${RUST_MIN_STACK-25165824}
 KEEP=${FORK_KEEP_RELEASES:-3}
 CLAUDE_BIN=${FORK_CLAUDE_BIN:-claude}
 RESOLVE_ROUNDS=${FORK_RESOLVE_ROUNDS:-25}
@@ -442,7 +444,7 @@ if ((DRY_RUN)); then
 		echo "  2. source already on $TARGET_TAG: build $BRANCH as-is in $BUILD_WT (branch $NEW_BRANCH_NAME)"
 	fi
 	echo "  3. ensure workspace version = $TARGET_VER (stamp if needed), cargo build --release -p codex-cli --bin codex"
-	echo "  4. cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
+	echo "  4. RUST_MIN_STACK=$TEST_MIN_STACK cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
 	echo "  5. install $FORK_HOME/releases/$REL_NAME, switch $FORK_HOME/current, keep newest $KEEP"
 	((NEED_REBASE)) && echo "  6. move $BRANCH to $NEW_BRANCH_NAME (backup: $BRANCH-backup-$BASE_VER), set fork/BASE_TAG=$TARGET_TAG"
 	echo
@@ -629,9 +631,9 @@ built_ver=$("$BUILT" --version 2>/dev/null)
 log "built: $built_ver"
 [[ $built_ver == *" $TARGET_VER" ]] || fail "built binary reports '$built_ver', expected $TARGET_VER"
 
-log "cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
+log "RUST_MIN_STACK=$TEST_MIN_STACK cargo test -p $TEST_PACKAGE --lib $TEST_FILTER"
 TEST_OUT=$LOG_DIR/.test-output.$$
-(cd "$BUILD_WT/codex-rs" && cargo test ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"} -p "$TEST_PACKAGE" --lib "$TEST_FILTER") 2>&1 | tee "$TEST_OUT"
+(cd "$BUILD_WT/codex-rs" && RUST_MIN_STACK="$TEST_MIN_STACK" cargo test ${JOBS_ARGS[@]+"${JOBS_ARGS[@]}"} -p "$TEST_PACKAGE" --lib "$TEST_FILTER") 2>&1 | tee "$TEST_OUT"
 test_rc=${PIPESTATUS[0]}
 passed=$(grep -Eo 'test result: ok\. [0-9]+ passed' "$TEST_OUT" | awk '{s+=$4} END{print s+0}')
 rm -f "$TEST_OUT"

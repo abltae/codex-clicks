@@ -127,3 +127,7 @@ inspection. Set `FORK_CLAUDE_MODEL` to pick a model.
 `FORK_TEST_FILTER`, `FORK_CARGO_TARGET_DIR`, `FORK_CARGO_JOBS`,
 `FORK_KEEP_RELEASES`, `FORK_CLAUDE_BIN`, `FORK_CLAUDE_MODEL`,
 `CODEX_FORK_UPDATE_BIN` (launcher). See the header of each script.
+
+For the test step, the updater defaults `RUST_MIN_STACK` to 25165824 bytes
+(24 MiB), matching upstream's TUI unit tests. Set `RUST_MIN_STACK` to use a
+different size.
