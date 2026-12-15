@@ -79,6 +79,13 @@ impl Overlay {
         self
     }
 
+    pub(crate) fn with_mouse_clicks_enabled(mut self, enabled: bool) -> Self {
+        if let Self::Transcript(overlay) = &mut self {
+            overlay.view.mouse_clicks_enabled = enabled;
+        }
+        self
+    }
+
     pub(crate) fn new_static_with_lines(
         lines: Vec<Line<'static>>,
         title: String,

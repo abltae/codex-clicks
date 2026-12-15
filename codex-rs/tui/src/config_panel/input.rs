@@ -156,6 +156,14 @@ impl BottomPaneView for ConfigPanel {
         self.handle_pointer(event)
     }
 
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        self.picker.pre_draw_tick(now)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        self.picker.next_frame_delay()
+    }
+
     fn handle_key_release(&mut self, key: KeyEvent) {
         let activation_key = crate::key_hint::KeyBinding::from_event(key);
         if let Some(handoff) = &self.editor_opening

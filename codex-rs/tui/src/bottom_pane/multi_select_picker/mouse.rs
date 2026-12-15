@@ -98,9 +98,7 @@ impl MultiSelectPicker {
                     self.toggle_selected();
                 }
             }
-            ListTarget::Hint(Hint::Accept) => {
-                self.confirm_selection(accept_binding(&self.keymap))
-            }
+            ListTarget::Hint(Hint::Accept) => self.confirm_selection(accept_binding(&self.keymap)),
             ListTarget::Hint(Hint::Cancel) => self.close(),
         }
     }
@@ -108,13 +106,14 @@ impl MultiSelectPicker {
     /// Painted rows keyed by visible item index; dividers are left out.
     fn item_hits(&self, rows_area: Rect) -> Vec<RowHit> {
         let rows = self.build_rows();
-        let hits = row_hits_single_line_with_col_width_mode(
+        let mut hits = row_hits_single_line_with_col_width_mode(
             rows_area,
             &rows.rows,
             &rows.state,
             usize::from(rows_area.height),
             ColumnWidthConfig::default(),
         );
+        self.scrollbar.clip_row_hits(&mut hits);
         // Every visible item paints exactly one enabled row; dividers are disabled rows.
         let mut row_items = Vec::with_capacity(rows.rows.len());
         let mut visible_idx = 0;

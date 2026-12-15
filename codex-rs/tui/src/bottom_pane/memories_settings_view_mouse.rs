@@ -1,7 +1,7 @@
 use crossterm::event::MouseEvent;
 
-use super::MemoriesSettingsView;
 use super::MemoriesMenuItem;
+use super::MemoriesSettingsView;
 
 #[cfg(test)]
 mod tests {

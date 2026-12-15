@@ -50,10 +50,9 @@ impl RequestUserInputOverlay {
             if self.confirm_unanswered_active() {
                 (self.confirm_row_hits(list_area), Vec::new())
             } else {
-                let notes = (self.focus == Focus::Options
-                    && notes_area.width > 0
-                    && notes_area.height > 0)
-                    .then_some((Extra::Notes, notes_area));
+                let notes =
+                    (self.focus == Focus::Options && notes_area.width > 0 && notes_area.height > 0)
+                        .then_some((Extra::Notes, notes_area));
                 (self.option_hits(list_area), notes.into_iter().collect())
             }
         });

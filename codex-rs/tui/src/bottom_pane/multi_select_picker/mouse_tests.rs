@@ -128,7 +128,8 @@ fn click_save_hint_confirms_like_enter() {
 
 #[test]
 fn click_cancel_hint_cancels_like_esc() {
-    let (mut picker, confirmed, cancelled) = picker(vec![item("alpha", /*section_break_after*/ false)]);
+    let (mut picker, confirmed, cancelled) =
+        picker(vec![item("alpha", /*section_break_after*/ false)]);
     let buf = render(&picker);
 
     click(&mut picker, find(&buf, &cancel_hint("cancel")));
@@ -140,10 +141,14 @@ fn click_cancel_hint_cancels_like_esc() {
 #[test]
 fn save_click_respects_required_selection() {
     let (tx, _rx) = unbounded_channel::<AppEvent>();
-    let mut picker = MultiSelectPicker::builder("Pick".to_string(), /*subtitle*/ None, AppEventSender::new(tx))
-        .items(vec![item("alpha", /*section_break_after*/ false)])
-        .require_selection()
-        .build();
+    let mut picker = MultiSelectPicker::builder(
+        "Pick".to_string(),
+        /*subtitle*/ None,
+        AppEventSender::new(tx),
+    )
+    .items(vec![item("alpha", /*section_break_after*/ false)])
+    .require_selection()
+    .build();
     let buf = render(&picker);
     click(&mut picker, find(&buf, &accept_hint("save")));
     assert!(!picker.complete);
@@ -151,7 +156,10 @@ fn save_click_respects_required_selection() {
 
 #[test]
 fn dragging_off_cancels_the_click() {
-    let (mut picker, _, _) = picker(vec![item("alpha", /*section_break_after*/ false), item("beta", /*section_break_after*/ false)]);
+    let (mut picker, _, _) = picker(vec![
+        item("alpha", /*section_break_after*/ false),
+        item("beta", /*section_break_after*/ false),
+    ]);
     let buf = render(&picker);
     let alpha = find(&buf, "alpha");
     let save = find(&buf, &accept_hint("save"));
@@ -192,7 +200,10 @@ fn modified_clicks_are_ignored() {
 
 #[test]
 fn section_divider_ignores_clicks() {
-    let (mut picker, _, _) = picker(vec![item("alpha", /*section_break_after*/ true), item("beta", /*section_break_after*/ false)]);
+    let (mut picker, _, _) = picker(vec![
+        item("alpha", /*section_break_after*/ true),
+        item("beta", /*section_break_after*/ false),
+    ]);
     let buf = render(&picker);
     let divider = find(&buf, SECTION_BREAK_ROW.trim_start());
 
@@ -211,7 +222,12 @@ fn section_divider_ignores_clicks() {
 fn clicks_map_to_items_when_scrolled() {
     let (mut picker, _, _) = picker(
         (0..12)
-            .map(|idx| item(&format!("field-{idx:02}"), /*section_break_after*/ false))
+            .map(|idx| {
+                item(
+                    &format!("field-{idx:02}"),
+                    /*section_break_after*/ false,
+                )
+            })
             .collect(),
     );
     picker.handle_key_event(KeyEvent::from(KeyCode::End));
@@ -224,7 +240,10 @@ fn clicks_map_to_items_when_scrolled() {
 
 #[test]
 fn clicks_map_to_items_when_filtered() {
-    let (mut picker, _, _) = picker(vec![item("alpha", /*section_break_after*/ false), item("beta", /*section_break_after*/ false)]);
+    let (mut picker, _, _) = picker(vec![
+        item("alpha", /*section_break_after*/ false),
+        item("beta", /*section_break_after*/ false),
+    ]);
     picker.handle_key_event(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::NONE));
     let buf = render(&picker);
 
@@ -273,7 +292,12 @@ fn click_action_row_activates_it_with_accept_key() {
 fn wheel_moves_highlight_by_one_without_wrapping() {
     let (mut picker, _, _) = picker(
         (0..12)
-            .map(|idx| item(&format!("field-{idx:02}"), /*section_break_after*/ false))
+            .map(|idx| {
+                item(
+                    &format!("field-{idx:02}"),
+                    /*section_break_after*/ false,
+                )
+            })
             .collect(),
     );
     let buf = render(&picker);

@@ -58,17 +58,18 @@ impl ListSelectionView {
             return false;
         };
         if let Some(rows) = wheel_rows_in(event, rendered.area) {
+            self.mouse.clicks.reset();
+            self.mouse.press_hits = None;
             self.wheel_step(/*down*/ rows > 0);
             return true;
         }
+        if !event.modifiers.is_empty() {
+            self.mouse.clicks.reset();
+            self.mouse.press_hits = None;
+            return false;
+        }
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if !event.modifiers.is_empty() {
-                    // Modified clicks belong to link and selection handling.
-                    self.mouse.clicks.reset();
-                    self.mouse.press_hits = None;
-                    return false;
-                }
                 let hits = self.row_hits(rendered);
                 let outcome = self.track_click(event, &hits);
                 if let ClickOutcome::Pressed(visible_idx) = outcome {
@@ -115,7 +116,7 @@ impl ListSelectionView {
     fn row_hits(&self, rendered: RenderedRows) -> Vec<RowHit> {
         let rows = self.build_rows();
         let max_results = rendered.area.height as usize;
-        match rendered.display {
+        let mut hits = match rendered.display {
             SelectionRowDisplay::Wrapped => row_hits_with_col_width_mode(
                 rendered.area,
                 &rows,
@@ -130,7 +131,9 @@ impl ListSelectionView {
                 max_results,
                 rendered.column_width,
             ),
-        }
+        };
+        self.scrollbar.clip_row_hits(&mut hits);
+        hits
     }
 
     fn enabled_row_at(&self, hits: &[RowHit], column: u16, row: u16) -> Option<usize> {

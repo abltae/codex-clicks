@@ -481,6 +481,7 @@ struct SessionPickerRunOptions {
     use_theme_colors: bool,
     copy_on_select: bool,
     copy_on_select_clear_selection: bool,
+    mouse_clicks_enabled: bool,
     mouse_scroll_speed: f64,
     show_all: bool,
     filter_cwd: Option<PathBuf>,
@@ -643,6 +644,7 @@ async fn run_resume_picker_with_launch_context(
         use_theme_colors: local_settings.tui.status_line_use_colors,
         copy_on_select: local_settings.copy_on_select(),
         copy_on_select_clear_selection: local_settings.tui.copy_on_select_clear_selection,
+        mouse_clicks_enabled: local_settings.tui.mouse_clicks,
         mouse_scroll_speed: local_settings.tui.mouse_scroll_speed.unwrap_or(1.0),
         show_all,
         filter_cwd: cwd_filter,
@@ -701,6 +703,7 @@ pub async fn run_fork_picker_with_app_server(
         use_theme_colors: local_settings.tui.status_line_use_colors,
         copy_on_select: local_settings.copy_on_select(),
         copy_on_select_clear_selection: local_settings.tui.copy_on_select_clear_selection,
+        mouse_clicks_enabled: local_settings.tui.mouse_clicks,
         mouse_scroll_speed: local_settings.tui.mouse_scroll_speed.unwrap_or(1.0),
         show_all,
         filter_cwd: cwd_filter,
@@ -781,6 +784,7 @@ async fn run_session_picker_event_loop(
     state.use_theme_colors = options.use_theme_colors;
     state.copy_on_select = options.copy_on_select;
     state.copy_on_select_clear_selection = options.copy_on_select_clear_selection;
+    state.mouse_clicks_enabled = options.mouse_clicks_enabled;
     state.mouse_scroll_speed = options.mouse_scroll_speed;
     state.bidi_layout = alt.tui.terminal.bidi_layout;
     state.density = options.initial_density;
@@ -1153,6 +1157,7 @@ struct PickerState {
     use_theme_colors: bool,
     copy_on_select: bool,
     copy_on_select_clear_selection: bool,
+    mouse_clicks_enabled: bool,
     mouse_scroll_speed: f64,
     bidi_layout: bool,
     // Resolve local filesystem membership once per cwd for each page-loading cycle.
@@ -1378,6 +1383,7 @@ impl PickerState {
             use_theme_colors: true,
             copy_on_select: false,
             copy_on_select_clear_selection: false,
+            mouse_clicks_enabled: true,
             mouse_scroll_speed: 1.0,
             bidi_layout: false,
             requester,
@@ -1536,7 +1542,8 @@ impl PickerState {
             self.mouse_scroll_speed,
             self.bidi_layout,
         )
-        .with_copy_on_select_clear_selection(self.copy_on_select_clear_selection);
+        .with_copy_on_select_clear_selection(self.copy_on_select_clear_selection)
+        .with_mouse_clicks_enabled(self.mouse_clicks_enabled);
         if let Overlay::Transcript(view) = &mut overlay {
             view.set_keymap_bindings(&self.keymap);
         }

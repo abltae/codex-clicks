@@ -62,6 +62,7 @@ impl TabBarHits {
     }
 
     /// Destination tab index under `(column, row)`, if any.
+    #[cfg(test)]
     pub(crate) fn tab_at(&self, column: u16, row: u16) -> Option<usize> {
         region_at(&self.regions.borrow(), column, row)
     }

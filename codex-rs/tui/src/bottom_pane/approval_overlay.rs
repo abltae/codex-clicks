@@ -605,8 +605,12 @@ impl BottomPaneView for ApprovalOverlay {
         self.queued_prompt_needs_draw
     }
 
-    fn pre_draw_tick(&mut self, _now: std::time::Instant) -> bool {
-        std::mem::take(&mut self.queued_prompt_needs_draw)
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        self.list.pre_draw_tick(now) | std::mem::take(&mut self.queued_prompt_needs_draw)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        self.list.next_frame_delay()
     }
 
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {

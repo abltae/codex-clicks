@@ -140,6 +140,7 @@ impl App {
     ) -> bool {
         let agent_links = self.transcript_view.agent_links;
         let mouse_scroll_speed = self.transcript_view.mouse_scroll_speed;
+        let mouse_clicks_enabled = self.chat_widget.mouse_clicks_enabled();
         let copy_on_select = self.transcript_view.copy_on_select;
         let clear_selection = self.transcript_view.copy_on_select_clear_selection;
         let primary_selection = self.transcript_view.primary_selection;
@@ -150,6 +151,7 @@ impl App {
         let cells = &peer.transcript_cells;
         view.agent_links = agent_links;
         view.mouse_scroll_speed = mouse_scroll_speed;
+        view.mouse_clicks_enabled = mouse_clicks_enabled;
         view.copy_on_select = copy_on_select;
         view.copy_on_select_clear_selection = clear_selection;
         view.primary_selection = primary_selection;

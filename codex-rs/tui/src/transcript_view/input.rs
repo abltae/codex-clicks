@@ -454,10 +454,10 @@ impl TranscriptView {
             .selection
             .as_ref()
             .is_some_and(|selection| selection.dragging);
+        let activity_click = self.track_activity_click(event);
         if !inside && !dragging {
             return None;
         }
-        let activity_click = self.track_activity_click(event);
         let patch_approval = match mode {
             MouseMode::Selection(patch_approval) => patch_approval,
             MouseMode::Interactive => None,

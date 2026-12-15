@@ -49,12 +49,17 @@ impl TranscriptView {
 
     /// Whether a plain click at `point` toggles an activity, through its control or its rows.
     pub(crate) fn is_disclosure_target(&self, point: ScreenPosition) -> bool {
-        self.disclosure_hover_area(point).is_some() || self.activity_body_at(point).is_some()
+        self.mouse_clicks_enabled
+            && (self.disclosure_hover_area(point).is_some()
+                || self.activity_body_at(point).is_some())
     }
 
     /// Feed every left-button event; returns the entry a completed plain click landed on.
     pub(super) fn track_activity_click(&mut self, event: MouseEvent) -> Option<EntryKey> {
-        // TODO(mouse_clicks): return None (and reset) when `tui.mouse_clicks = false`.
+        if !self.mouse_clicks_enabled {
+            self.disclosure.body_click.reset();
+            return None;
+        }
         let plain = event.modifiers.is_empty();
         let mut tracker = std::mem::take(&mut self.disclosure.body_click);
         let outcome = match event.kind {

@@ -4,8 +4,8 @@ use ratatui::buffer::Buffer;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tokio::sync::mpsc::unbounded_channel;
 
-use super::super::MemoriesSettingsView;
 use super::super::MemoriesSetting;
+use super::super::MemoriesSettingsView;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
@@ -76,7 +76,10 @@ fn click_save_hint_saves_settings() {
     click(&mut view, find(&buf, "Use memories"));
     let buf = render(&view);
 
-    click(&mut view, find(&buf, &hint(ListAction::Accept, "save/select")));
+    click(
+        &mut view,
+        find(&buf, &hint(ListAction::Accept, "save/select")),
+    );
     assert!(view.complete);
     assert!(matches!(
         drain(&mut rx).as_slice(),

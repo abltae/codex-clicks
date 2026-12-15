@@ -25,12 +25,13 @@ impl BottomPane {
 
     pub(crate) fn set_mouse_clicks_enabled(&mut self, enabled: bool) {
         self.mouse_clicks = enabled;
+        self.composer.set_popup_mouse_clicks_enabled(enabled);
     }
 
     /// Forward a pointer event to the active view. Returns whether the view consumed it;
     /// consumed events schedule a redraw and finish the view like a key would.
     pub(crate) fn handle_view_mouse(&mut self, event: MouseEvent) -> bool {
-        if self.warnings_active() || (!self.mouse_clicks && !is_vertical_wheel(event)) {
+        if self.warnings_active() || (!self.mouse_clicks_enabled() && !is_vertical_wheel(event)) {
             return false;
         }
         let Some(view) = self.view_stack.last_mut() else {

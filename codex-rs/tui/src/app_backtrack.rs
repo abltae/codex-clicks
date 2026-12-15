@@ -242,6 +242,7 @@ impl App {
             tui.terminal.bidi_layout,
         )
         .with_copy_on_select_clear_selection(self.local_settings.tui.copy_on_select_clear_selection)
+        .with_mouse_clicks_enabled(self.chat_widget.mouse_clicks_enabled())
     }
 
     /// Close the current overlay and restore normal UI, retaining Analytics navigation state.

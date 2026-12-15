@@ -411,7 +411,11 @@ impl Renderable for ExperimentalFeaturesView {
         header.render(header_area, buf);
         let rows_painted =
             render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none());
-        self.pointer.record_list(if rows_painted { render_area } else { Rect::default() });
+        self.pointer.record_list(if rows_painted {
+            render_area
+        } else {
+            Rect::default()
+        });
         if rows_painted {
             render_rows(
                 render_area,

@@ -114,6 +114,16 @@ fn clicking_a_collapsed_tool_result_expands_it_and_clicking_again_collapses_it()
 }
 
 #[test]
+fn mouse_clicks_disabled_does_not_expand_activity_body() {
+    let (mut view, cells, painted) = tool_transcript();
+    view.mouse_clicks_enabled = false;
+    let row = row_of(&painted, "out 1");
+    assert!(!view.is_disclosure_target(ScreenPosition::new(20, row)));
+    click(&mut view, &cells, /*column*/ 20, row);
+    assert!(!expanded(&view, "tool"));
+}
+
+#[test]
 fn rapid_clicks_each_toggle_instead_of_selecting_a_word() {
     let (mut view, cells, painted) = tool_transcript();
     let row = row_of(&painted, "seq 20");

@@ -251,6 +251,9 @@ impl ListScrollbar {
         state: &mut ScrollState,
         is_disabled: impl Fn(usize) -> bool,
     ) -> ScrollbarResponse {
+        if super::is_vertical_wheel(event) {
+            return ScrollbarResponse::default();
+        }
         let Some(geometry) = self.geometry.get() else {
             return ScrollbarResponse::default();
         };

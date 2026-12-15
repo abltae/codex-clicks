@@ -92,7 +92,10 @@ fn click_option_selects_and_submits_like_enter() {
     let buf = render(&overlay);
 
     click(&mut overlay, find(&buf, "Option 2"));
-    assert_eq!(submitted_answer(&mut rx, "q1"), vec!["Option 2".to_string()]);
+    assert_eq!(
+        submitted_answer(&mut rx, "q1"),
+        vec!["Option 2".to_string()]
+    );
     assert!(overlay.done);
 }
 
@@ -176,7 +179,10 @@ fn unanswered_confirmation_rows_are_clickable() {
     assert!(overlay.confirm_unanswered_active());
 
     let buf = render(&overlay);
-    click(&mut overlay, find(&buf, super::super::UNANSWERED_CONFIRM_GO_BACK));
+    click(
+        &mut overlay,
+        find(&buf, super::super::UNANSWERED_CONFIRM_GO_BACK),
+    );
     assert!(!overlay.confirm_unanswered_active());
     assert_eq!(overlay.current_index(), 0);
 
@@ -184,6 +190,12 @@ fn unanswered_confirmation_rows_are_clickable() {
     overlay.handle_key_event(KeyEvent::from(KeyCode::Enter));
     assert!(overlay.confirm_unanswered_active());
     let buf = render(&overlay);
-    click(&mut overlay, find(&buf, super::super::UNANSWERED_CONFIRM_SUBMIT));
-    assert_eq!(submitted_answer(&mut rx, "q2"), vec!["Option 1".to_string()]);
+    click(
+        &mut overlay,
+        find(&buf, super::super::UNANSWERED_CONFIRM_SUBMIT),
+    );
+    assert_eq!(
+        submitted_answer(&mut rx, "q2"),
+        vec!["Option 1".to_string()]
+    );
 }

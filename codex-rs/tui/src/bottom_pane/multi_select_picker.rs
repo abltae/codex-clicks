@@ -594,9 +594,7 @@ impl BottomPaneView for MultiSelectPicker {
         if scrollbar.consumed {
             return true;
         }
-        self.handle_more_indicator_mouse(event)
-            || self.handle_pointer(event)
-            || scrollbar.redraw
+        self.handle_more_indicator_mouse(event) || self.handle_pointer(event) || scrollbar.redraw
     }
 
     fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {

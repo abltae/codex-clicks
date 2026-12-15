@@ -203,6 +203,16 @@ impl BottomPaneView for UserVerificationView {
         CancellationEvent::Handled
     }
 
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        matches!(self.state, UserVerificationState::Prompt) && self.list.pre_draw_tick(now)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        matches!(self.state, UserVerificationState::Prompt)
+            .then(|| self.list.next_frame_delay())
+            .flatten()
+    }
+
     fn is_complete(&self) -> bool {
         matches!(self.state, UserVerificationState::Complete(_))
     }

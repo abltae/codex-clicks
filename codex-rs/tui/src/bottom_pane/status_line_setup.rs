@@ -441,6 +441,14 @@ impl BottomPaneView for StatusLineSetupView {
         self.picker.handle_mouse(event)
     }
 
+    fn pre_draw_tick(&mut self, now: std::time::Instant) -> bool {
+        self.picker.pre_draw_tick(now)
+    }
+
+    fn next_frame_delay(&self) -> Option<std::time::Duration> {
+        self.picker.next_frame_delay()
+    }
+
     fn is_complete(&self) -> bool {
         self.picker.complete
     }

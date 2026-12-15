@@ -203,7 +203,11 @@ pub(crate) fn hint_segment_hits<T: Copy>(
         if offset >= area.height {
             break;
         }
-        let text: String = line.spans.iter().map(|span| span.content.as_ref()).collect();
+        let text: String = line
+            .spans
+            .iter()
+            .map(|span| span.content.as_ref())
+            .collect();
         for (target, segment) in segments {
             if segment.is_empty() {
                 continue;
@@ -213,7 +217,9 @@ pub(crate) fn hint_segment_hits<T: Copy>(
             };
             let column = UnicodeWidthStr::width(&text[..start]);
             let width = UnicodeWidthStr::width(segment.as_str());
-            let x = area.x.saturating_add(u16::try_from(column).unwrap_or(u16::MAX));
+            let x = area
+                .x
+                .saturating_add(u16::try_from(column).unwrap_or(u16::MAX));
             if x >= area.right() {
                 continue;
             }

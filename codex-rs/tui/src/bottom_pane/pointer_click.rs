@@ -45,12 +45,12 @@ impl<T: Copy + PartialEq> PlainClick<T> {
         event: MouseEvent,
         target_at: impl Fn(u16, u16) -> Option<T>,
     ) -> PointerOutcome<T> {
+        if !event.modifiers.is_empty() {
+            self.reset();
+            return PointerOutcome::Ignored;
+        }
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
-                if !event.modifiers.is_empty() {
-                    self.reset();
-                    return PointerOutcome::Ignored;
-                }
                 self.pending = matches!(
                     self.tracker.handle(event, target_at),
                     ClickOutcome::Pressed(_)
@@ -158,6 +158,17 @@ mod tests {
         assert_eq!(click.handle(modified, target), PointerOutcome::Ignored);
         assert_eq!(
             click.handle(mouse(UP, 2, 0), target),
+            PointerOutcome::Ignored
+        );
+        click.handle(mouse(DOWN, 2, 0), target);
+        assert_eq!(
+            click.handle(
+                MouseEvent {
+                    kind: UP,
+                    ..modified
+                },
+                target
+            ),
             PointerOutcome::Ignored
         );
     }

@@ -252,6 +252,22 @@ fn dragging_off_a_row_cancels_the_click() {
 }
 
 #[test]
+fn mouse_clicks_disabled_leaves_only_wheel_navigation_in_popup() {
+    let (mut composer, _rx) = new_test_composer();
+    open_file_popup(&mut composer);
+    let (column, row) = find(&composer, "src/map.rs");
+    let before = selected(&composer);
+    composer.set_popup_mouse_clicks_enabled(false);
+    send(&mut composer, Moved, column, row);
+    send(&mut composer, Down(LEFT), column, row);
+    send(&mut composer, Up(LEFT), column, row);
+    assert_eq!(selected(&composer), before);
+    assert_eq!(composer.take_popup_input_result(), None);
+    assert!(send(&mut composer, ScrollDown, column, row));
+    assert_eq!(selected(&composer), Some(1));
+}
+
+#[test]
 fn clicks_outside_the_popup_still_position_the_cursor() {
     let (mut composer, _rx) = new_test_composer();
     open_file_popup(&mut composer);

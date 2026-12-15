@@ -53,6 +53,7 @@ pub(super) struct PopupPointer {
     /// Where the active popup was last painted; empty when it was hidden.
     area: Cell<Rect>,
     click: ClickTracker<usize>,
+    clicks_disabled: bool,
     /// A left press landed in the popup, so the following drag and release belong to it too.
     owns_gesture: bool,
     /// The input result of the last click-accept, for the caller that routes composer results.
@@ -90,6 +91,14 @@ impl ActivePopup {
 }
 
 impl ChatComposer {
+    pub(crate) fn set_popup_mouse_clicks_enabled(&mut self, enabled: bool) {
+        self.popups.pointer.clicks_disabled = !enabled;
+        if !enabled {
+            self.popups.pointer.click.reset();
+            self.popups.pointer.owns_gesture = false;
+        }
+    }
+
     /// Take the input result produced by the last popup click, if any. The caller must route it
     /// exactly like the result of a key event.
     pub(crate) fn take_popup_input_result(&mut self) -> Option<InputResult> {
@@ -99,6 +108,14 @@ impl ChatComposer {
     /// Route a pointer event to the active popup. `None` means the popup does not own the event
     /// and it should continue to the textarea; `Some(handled)` ends dispatch.
     pub(super) fn handle_popup_mouse(&mut self, event: MouseEvent) -> Option<bool> {
+        if !event.modifiers.is_empty()
+            || (self.popups.pointer.clicks_disabled
+                && !crate::bottom_pane::is_vertical_wheel(event))
+        {
+            self.popups.pointer.click.reset();
+            self.popups.pointer.owns_gesture = false;
+            return None;
+        }
         let area = self.popups.pointer.area.get();
         let inside = self.popups.active() && area.contains(Position::new(event.column, event.row));
         let hits = || {
@@ -109,9 +126,8 @@ impl ChatComposer {
                 .unwrap_or_default()
         };
         match event.kind {
-            // TODO(mouse_clicks): clicks and hover belong behind `tui.mouse_clicks`; wheel stays.
             MouseEventKind::Down(MouseButton::Left) => {
-                if !inside || !event.modifiers.is_empty() {
+                if !inside {
                     self.popups.pointer.click.reset();
                     self.popups.pointer.owns_gesture = false;
                     return None;
@@ -154,9 +170,8 @@ impl ChatComposer {
                     .is_some_and(|index| self.select_popup_row(index));
                 Some(changed)
             }
-            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
-                if inside && event.modifiers.is_empty() =>
-            {
+            MouseEventKind::ScrollUp | MouseEventKind::ScrollDown if inside => {
+                self.popups.pointer.click.reset();
                 self.step_popup_selection(event.kind == MouseEventKind::ScrollDown);
                 Some(true)
             }
