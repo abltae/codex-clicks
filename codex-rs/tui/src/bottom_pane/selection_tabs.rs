@@ -2,7 +2,11 @@
 //!
 //! Filled tabs always retain the active tab and reserve arrows for hidden neighbors.
 
+use std::cell::RefCell;
+
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -13,6 +17,8 @@ use crate::render::renderable::Renderable;
 
 use super::SelectionItem;
 use super::picker_style::active_tab_style;
+use super::pointer_click::PlainClick;
+use super::pointer_click::PointerOutcome;
 
 pub(crate) struct SelectionTab {
     pub(crate) id: String,
@@ -30,12 +36,51 @@ pub(super) fn render_tab_bar(
     active_idx: usize,
     area: Rect,
     buf: &mut Buffer,
-) {
+) -> Vec<(usize, Rect)> {
     let labels = tabs
         .iter()
         .map(|tab| tab.label.as_str())
         .collect::<Vec<_>>();
-    render_filled_tab_bar(&labels, active_idx, area, buf);
+    render_filled_tab_bar(&labels, active_idx, area, buf)
+}
+
+/// Pointer hit-testing for a rendered tab strip.
+///
+/// Views record the regions returned by [`render_filled_tab_bar`] (or [`render_tab_bar`]) on
+/// every render, so clickable rectangles always match what was painted: tab labels map to their
+/// own index and the overflow arrows map to the hidden neighbor they reveal.
+#[derive(Debug, Default)]
+pub(crate) struct TabBarHits {
+    regions: RefCell<Vec<(usize, Rect)>>,
+    clicks: PlainClick<usize>,
+}
+
+impl TabBarHits {
+    /// Replace the clickable regions with the ones just painted (empty when no strip is shown).
+    pub(crate) fn record(&self, regions: Vec<(usize, Rect)>) {
+        *self.regions.borrow_mut() = regions;
+    }
+
+    /// Destination tab index under `(column, row)`, if any.
+    pub(crate) fn tab_at(&self, column: u16, row: u16) -> Option<usize> {
+        region_at(&self.regions.borrow(), column, row)
+    }
+
+    /// Feed every pointer event; a completed plain click yields the tab to switch to.
+    pub(crate) fn handle_mouse(&mut self, event: MouseEvent) -> PointerOutcome<usize> {
+        let regions = &self.regions;
+        self.clicks.handle(event, |column, row| {
+            region_at(&regions.borrow(), column, row)
+        })
+    }
+}
+
+fn region_at(regions: &[(usize, Rect)], column: u16, row: u16) -> Option<usize> {
+    let position = Position::new(column, row);
+    regions
+        .iter()
+        .find(|(_, area)| area.contains(position))
+        .map(|(idx, _)| *idx)
 }
 
 /// Render a tab strip and map its labels and overflow arrows to destination indices.
@@ -109,3 +154,7 @@ pub(crate) fn render_filled_tab_bar(
 #[cfg(test)]
 #[path = "selection_tabs_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "selection_tabs_mouse_tests.rs"]
+mod mouse_tests;

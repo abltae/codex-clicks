@@ -409,9 +409,10 @@ impl Renderable for ExperimentalFeaturesView {
             super::picker_rows::layout(content_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
-
-        self.pointer.record_list(render_area);
-        if render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none()) {
+        let rows_painted =
+            render_area.height > 0 && (!rows.is_empty() || self.catalog_rx.is_none());
+        self.pointer.record_list(if rows_painted { render_area } else { Rect::default() });
+        if rows_painted {
             render_rows(
                 render_area,
                 buf,
@@ -464,6 +465,10 @@ fn experimental_popup_hint_line(keymap: &ListKeymap) -> Line<'static> {
     }
     Line::from(spans)
 }
+
+#[cfg(test)]
+#[path = "experimental_features_view_mouse.rs"]
+mod config_mouse_tests;
 
 #[cfg(test)]
 #[path = "experimental_features_view_tests.rs"]

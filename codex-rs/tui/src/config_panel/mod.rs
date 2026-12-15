@@ -4,6 +4,7 @@
 //! and interaction live in later modules so they can consume one ordered catalog.
 
 mod input;
+mod mouse;
 mod render;
 mod toggle;
 pub(crate) use render::EFFECTS_VIEW_ID;

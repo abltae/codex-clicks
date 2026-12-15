@@ -55,6 +55,7 @@ use super::selection_popup_common::render_rows_with_col_width_mode;
 use super::selection_popup_common::should_show_selected_description_below;
 pub(crate) use super::selection_row_layout::SelectionDescriptionLayout;
 use super::selection_tabs::SelectionTab;
+use super::selection_tabs::TabBarHits;
 use super::selection_tabs::render_tab_bar;
 use super::selection_tabs::tab_bar_height;
 use std::cell::Cell;
@@ -404,6 +405,8 @@ pub(crate) struct ListSelectionView {
     on_cancel: OnCancelCallback,
     keymap: ListKeymap,
     mouse: mouse::ListMouseState,
+    /// Clickable tab-strip regions from the last render.
+    tab_hits: TabBarHits,
 }
 
 const SELECTION_TOGGLE_ON_PREFIX: &str = "[*] ";
@@ -562,6 +565,7 @@ impl ListSelectionView {
             on_cancel: params.on_cancel,
             keymap,
             mouse: Default::default(),
+            tab_hits: TabBarHits::default(),
         };
         s.apply_filter();
         if s.tabs_enabled() && !has_initial_selected_idx && s.state.selected_idx.is_none() {
@@ -863,7 +867,11 @@ impl ListSelectionView {
         } else {
             (active_idx + 1) % len
         };
-        self.active_tab_idx = Some(next_idx);
+        self.activate_tab(next_idx);
+    }
+
+    fn activate_tab(&mut self, idx: usize) {
+        self.active_tab_idx = Some(idx);
         if self.search_items.is_empty() {
             self.search_query.clear();
         }
@@ -1520,7 +1528,7 @@ impl BottomPaneView for ListSelectionView {
     }
 
     fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
-        self.handle_list_mouse(event)
+        self.handle_tab_bar_mouse(event) || self.handle_list_mouse(event)
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
@@ -1839,14 +1847,17 @@ impl Renderable for ListSelectionView {
         }
 
         // -- Tabs --
-        if tab_height > 0 {
+        let tab_regions = if tab_height > 0 {
             render_tab_bar(
                 &self.tabs,
                 self.active_tab_idx.unwrap_or(/*default*/ 0),
                 tabs_area,
                 buf,
-            );
-        }
+            )
+        } else {
+            Vec::new()
+        };
+        self.tab_hits.record(tab_regions);
 
         // -- Search bar --
         if search_field_visible {
@@ -2030,6 +2041,9 @@ impl ListSelectionView {
         self.rendered_item_count.get()
     }
 }
+
+#[path = "list_selection_tab_mouse.rs"]
+mod tab_mouse;
 
 #[cfg(test)]
 mod tests {

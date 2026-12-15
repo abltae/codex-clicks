@@ -406,7 +406,6 @@ impl Renderable for MemoriesSettingsView {
             super::picker_rows::layout(body_area, header_height, /*search*/ 0, rows_height);
 
         header.render(header_area, buf);
-
         self.pointer.record_list(render_area);
         if render_area.height > 0 {
             render_rows(
@@ -476,6 +475,10 @@ fn memories_settings_hint_line(keymap: &ListKeymap) -> Line<'static> {
     }
     Line::from(spans)
 }
+
+#[cfg(test)]
+#[path = "memories_settings_view_mouse.rs"]
+mod config_mouse_tests;
 
 #[cfg(test)]
 #[path = "memories_settings_view_tests.rs"]
