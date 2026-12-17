@@ -742,6 +742,7 @@ pub(crate) struct ChatComposer {
     undo_keys: Vec<KeyBinding>,
     redo_keys: Vec<KeyBinding>,
     editor_keymap: Arc<EditorKeymap>,
+    chord_keymap: Arc<crate::keymap::RuntimeChordKeymap>,
     vim_normal_keymap: Arc<VimNormalKeymap>,
 }
 
@@ -927,6 +928,7 @@ impl ChatComposer {
             undo_keys: default_keymap.composer.undo.clone(),
             redo_keys: default_keymap.composer.redo.clone(),
             editor_keymap: default_editor_keymap,
+            chord_keymap: Default::default(),
             vim_normal_keymap: default_vim_normal_keymap,
         };
         this.draft.textarea.set_keymap_bindings(&default_keymap);
@@ -1159,6 +1161,7 @@ impl ChatComposer {
     /// the same snapshot's editor bindings so a live remap cannot leave submit
     /// keys updated while cursor/editing keys still use old defaults.
     pub(crate) fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {
+        self.chord_keymap.clone_from(&keymap.chords);
         self.submit_keys = keymap.composer.submit.clone();
         self.queue_keys = keymap.composer.queue.clone();
         self.toggle_shortcuts_keys = keymap.composer.toggle_shortcuts.clone();
@@ -4852,7 +4855,12 @@ impl ChatComposer {
             }
             (None, None) if self.shortcuts_above_composer(options) => {
                 let props = self.hint_footer_props();
-                super::shortcut_overlay::render(&props, inset_footer_hint_area(popup_rect), buf);
+                super::shortcut_overlay::render(
+                    &props,
+                    inset_footer_hint_area(popup_rect),
+                    buf,
+                    Some(&self.footer_pointer),
+                );
                 let line = super::shortcut_overlay::close_hint(&props, transcript_hint_area.width);
                 if !transcript_hint_area.is_empty()
                     && line.width() <= usize::from(transcript_hint_area.width)

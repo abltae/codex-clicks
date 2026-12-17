@@ -892,7 +892,7 @@ impl App {
                 kind: MouseEventKind::Drag(_),
                 ..
             }) => {
-                if self.sidebar_press.take().is_some() {
+                if self.sidebar_press.is_some() {
                     return Ok(AppRunControl::Continue);
                 }
             }
@@ -1026,13 +1026,6 @@ impl App {
             && self.overlay.is_none()
             && !self.workspace_center_owns_input()
             && !self.reconnect.offline
-            && !self.transcript_view.has_active_interaction()
-            && !self
-                .chat_widget
-                .rendered_selection
-                .borrow()
-                .view
-                .has_active_interaction()
             && self.chat_widget.prepare_composer_mouse(mouse)
         {
             use crate::bottom_pane::pointer_click::PointerOutcome;

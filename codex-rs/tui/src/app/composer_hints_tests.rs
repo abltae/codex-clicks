@@ -192,13 +192,14 @@ async fn mouse_shortcut_guide_close_reuses_escape() -> Result<()> {
     assert!(app.chat_widget.shortcut_overlay_visible());
     let size = Size::new(80, 24);
     app.render_owned_transcript(&mut tui, size)?;
-    let target = Rect::from(size)
+    let footer_row = Rect::from(size)
         .positions()
-        .find_map(|point| app.chat_widget.mouse_hover_area(point))
+        .filter_map(|point| app.chat_widget.mouse_hover_area(point))
+        .max_by_key(|hit| hit.y)
         .unwrap();
     for (kind, column) in [
-        (MouseEventKind::Down(MouseButton::Left), target.x),
-        (MouseEventKind::Up(MouseButton::Left), target.x + 1),
+        (MouseEventKind::Down(MouseButton::Left), footer_row.x),
+        (MouseEventKind::Up(MouseButton::Left), footer_row.x + 1),
     ] {
         app.handle_tui_event(
             &mut tui,
@@ -206,7 +207,7 @@ async fn mouse_shortcut_guide_close_reuses_escape() -> Result<()> {
             TuiEvent::Mouse(MouseEvent {
                 kind,
                 column,
-                row: target.y,
+                row: footer_row.y,
                 modifiers: KeyModifiers::NONE,
             }),
         )

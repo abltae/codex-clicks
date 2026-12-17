@@ -11,6 +11,7 @@ use crate::key_hint::ShortcutHint;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FooterAction {
     Shortcut(ShortcutHint),
+    GuideShortcut(ShortcutHint),
     OpenAgents,
     Backtrack { primed: bool },
 }

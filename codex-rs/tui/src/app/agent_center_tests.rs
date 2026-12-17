@@ -470,6 +470,45 @@ async fn mouse_command_center_footer_tracks_help_as_a_key() {
 }
 
 #[tokio::test]
+async fn mouse_undocked_agents_footer_opens_help() {
+    use crate::bottom_pane::BottomPaneView;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEventKind;
+
+    let (app, _events, _ops) = make_test_app_with_channels().await;
+    let mut view = app.agents_overview_view(Vec::new(), None);
+    let area = Rect::new(3, 5, 100, 25);
+    view.render(area, &mut ratatui::buffer::Buffer::empty(area));
+    use super::agents_overview_view::command_center::navigation::PointerTarget;
+    let help = PointerTarget::Shortcut(crate::key_hint::plain(KeyCode::Char('?')).into());
+    let hit = area
+        .positions()
+        .find_map(|point| {
+            let (target, hit) = view.pointer_target(point)?;
+            (target == help).then_some(hit)
+        })
+        .unwrap();
+    let evt = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.x,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(view.handle_mouse(evt));
+    assert!(view.handle_mouse(MouseEvent {
+        kind: MouseEventKind::Up(MouseButton::Left),
+        column: hit.x + 1,
+        ..evt
+    }));
+    let mut buffer = ratatui::buffer::Buffer::empty(area);
+    view.render(area, &mut buffer);
+    assert!(area.positions().all(|point| {
+        view.pointer_target(point)
+            .is_none_or(|(target, _)| target != help)
+    }));
+}
+
+#[tokio::test]
 async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
     let (app, mut events, _ops) = make_test_app_with_channels().await;
     app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Status;

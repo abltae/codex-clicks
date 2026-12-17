@@ -36,6 +36,26 @@ fn props() -> FooterProps {
     }
 }
 
+#[test]
+fn mouse_guide_records_actions_in_the_painted_list() {
+    use crate::bottom_pane::FooterAction;
+    use crate::bottom_pane::footer_mouse::FooterPointer;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    let mut props = props();
+    props.mode = FooterMode::ShortcutOverlay(ShortcutView::List);
+    let area = Rect::new(2, 3, 100, 26);
+    let pointer = FooterPointer::default();
+    super::render(&props, area, &mut Buffer::empty(area), Some(&pointer));
+    let agents = FooterAction::GuideShortcut(key_hint::plain(KeyCode::Left).into());
+    assert!(area.positions().any(|point| {
+        pointer
+            .target_at(point)
+            .is_some_and(|(action, _)| action == agents)
+    }));
+}
+
 fn snapshot(name: &str, width: u16, height: Option<u16>, props: &FooterProps) {
     let inner_width = width - FOOTER_INDENT_COLS as u16;
     let measured_lines = lines(props, inner_width);

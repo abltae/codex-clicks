@@ -56,6 +56,7 @@ pub(crate) enum ChooserAction {
     Back,
     Hide,
     FilePath,
+    Navigate(ListAction),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -103,21 +104,25 @@ pub(crate) fn footer(
     };
     if showing_path {
         let back = button(hint(ListAction::Cancel), "back", Some(ChooserAction::Back));
-        let scroll = hint(ListAction::MoveDown).map(|key| Hint::Key(key, "scroll".into()));
+        let scroll = hint(ListAction::MoveDown).map(|key| {
+            Hint::Action(
+                key,
+                "scroll".into(),
+                ChooserAction::Navigate(ListAction::MoveDown),
+            )
+        });
         return focus.render_row(back.into_iter().chain(scroll), width);
     }
     let selected_file = tabs.file(choice);
     let visible = choice_is_visible(area, tabs, choice);
-    let movement = [ListAction::MoveUp, ListAction::MoveDown]
+    let can_move = new_chat == NewChatState::Available
+        || !tabs.files.is_empty()
+        || tabs.agents.iter().any(|agent| agent.selectable);
+    let movement: Vec<_> = [ListAction::MoveUp, ListAction::MoveDown]
         .into_iter()
-        .filter(|_| {
-            new_chat == NewChatState::Available
-                || !tabs.files.is_empty()
-                || tabs.agents.iter().any(|agent| agent.selectable)
-        })
-        .filter_map(hint)
-        .collect::<Vec<_>>()
-        .join("/");
+        .filter(|_| can_move)
+        .filter_map(|action| hint(action).map(|key| (key, ChooserAction::Navigate(action))))
+        .collect();
     let hide = keymap
         .primary_hint(KeymapContext::Global, "hide_pane")
         .map(super::key_hint::ShortcutHint::display_label);
@@ -159,7 +164,7 @@ pub(crate) fn footer(
             "path",
             (visible && selected_file.is_some()).then_some(ChooserAction::FilePath),
         ),
-        (!movement.is_empty()).then(|| Hint::Key(movement, "move".into())),
+        (!movement.is_empty()).then_some(Hint::Alternatives(movement, "move")),
         button(hide, "hide pane", Some(ChooserAction::Hide)),
     ];
     focus.render_row(hints.into_iter().flatten(), width)

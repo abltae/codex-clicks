@@ -123,40 +123,45 @@ impl PathActions {
         width: u16,
         frames: &FrameRequester,
         focus: HintFocus,
-    ) -> Line<'static> {
-        let esc = plain(KeyCode::Esc).display_label();
+    ) -> crate::footer_hint::HintLine<crate::key_hint::ShortcutHint> {
+        let esc = plain(KeyCode::Esc);
         let hints = [
-            Hint::key(format!("p/{esc}"), "hide path"),
-            Hint::key("c", "copy path"),
+            Hint::Action(
+                format!("p/{}", esc.display_label()),
+                "hide path".into(),
+                esc.into(),
+            ),
+            super::footer::key(plain(KeyCode::Char('c')), "copy path"),
         ];
         let feedback = self.feedback_hint(frames).map(Hint::Status);
-        focus
-            .render_row(feedback.into_iter().chain(hints), width)
-            .line
+        focus.render_row(feedback.into_iter().chain(hints), width)
     }
 
     pub(super) fn footer_lines(
         &mut self,
-        base: Vec<Hint>,
+        base: Vec<Hint<crate::key_hint::ShortcutHint>>,
         width: u16,
         max_rows: usize,
         frames: &FrameRequester,
         available: [bool; 2],
         focus: HintFocus,
-    ) -> Vec<Line<'static>> {
+    ) -> Vec<crate::footer_hint::HintLine<crate::key_hint::ShortcutHint>> {
         // The first base hint is close or clear highlight. Navigation can overflow.
         let mut base = base.into_iter();
-        let path_hints = [Hint::key("c", "copy path"), Hint::key("p", "show path")]
-            .into_iter()
-            .zip(available)
-            .filter_map(|(hint, available)| available.then_some(hint));
+        let path_hints = [
+            super::footer::key(plain(KeyCode::Char('c')), "copy path"),
+            super::footer::key(plain(KeyCode::Char('p')), "show path"),
+        ]
+        .into_iter()
+        .zip(available)
+        .filter_map(|(hint, available)| available.then_some(hint));
         let hints = base
             .next()
             .into_iter()
             .chain(path_hints)
             .chain(self.feedback_hint(frames).map(Hint::Status))
             .chain(base);
-        focus.render_lines(hints, width, max_rows)
+        focus.render_hints(hints, width, max_rows)
     }
 
     fn feedback_hint(&mut self, frames: &FrameRequester) -> Option<Line<'static>> {

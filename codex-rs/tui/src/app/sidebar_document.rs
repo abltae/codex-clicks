@@ -157,6 +157,7 @@ pub(super) struct Document {
     highlight_dismissed: bool,
     state: State,
     pub(super) path_actions: PathActions,
+    pub(super) footer_hits: Vec<(crate::key_hint::ShortcutHint, Rect)>,
     access: DocumentAccess,
 }
 
@@ -195,6 +196,7 @@ impl Document {
             state,
             access,
             path_actions: PathActions::default(),
+            footer_hits: Vec::new(),
         }
     }
 
@@ -445,6 +447,7 @@ impl Document {
             cell_size,
         } = options;
         let buf = &mut *frame.buffer;
+        self.footer_hits.clear();
         let [_, area] = side_pane::tab_and_body(panel);
         ratatui::widgets::Clear.render(area, buf);
         let mut body = area.inner(ratatui::layout::Margin::new(1, 0));
@@ -453,8 +456,11 @@ impl Document {
             let line = if let Some(hint) = resize_hint {
                 crate::sidebar_chooser::resize_hint(hint, footer.width)
             } else {
-                self.path_actions
-                    .revealed_footer(footer.width, frames, hint_focus)
+                let row = self
+                    .path_actions
+                    .revealed_footer(footer.width, frames, hint_focus);
+                self.footer_hits.extend(row.paint_targets(footer));
+                row.line
             };
             line.render(footer, buf);
             crate::sidebar_chooser::paint_file_path(
@@ -467,26 +473,33 @@ impl Document {
         }
         if self.is_model_snapshot() && body.height > 1 {
             let open = (hint_focus.is_active() && self.opens_live_on_enter())
-                .then(|| Hint::key("enter", "open live"));
+                .then(|| footer::key(crate::key_hint::plain(KeyCode::Enter), "open live"));
             let banner = std::iter::once(Hint::Status("Snapshot".dim().into())).chain(open);
-            HintFocus::Active
-                .render_row(banner, body.width)
-                .line
-                .render(Rect { height: 1, ..body }, buf);
+            let row = HintFocus::Active.render_row(banner, body.width);
+            let area = Rect { height: 1, ..body };
+            self.footer_hits.extend(row.paint_targets(area));
+            row.line.render(area, buf);
             body.y += 1;
             body.height -= 1;
         }
         let path_actions_available = self.path_actions_available() && body.height > 2;
         if !matches!(self.state, State::Ready { .. }) {
-            let close = || {
-                Hint::key(
-                    crate::key_hint::plain(KeyCode::Esc).display_label(),
-                    "close",
-                )
-            };
+            let close = || footer::key(crate::key_hint::plain(KeyCode::Esc), "close");
             let (base, max_rows) = match &self.state {
                 State::Image(_) => (
-                    vec![close(), Hint::key("←/→", "tabs")],
+                    vec![
+                        close(),
+                        Hint::Alternatives(
+                            [KeyCode::Left, KeyCode::Right]
+                                .into_iter()
+                                .map(|code| {
+                                    let key = crate::key_hint::plain(code);
+                                    (key.display_label(), key.into())
+                                })
+                                .collect(),
+                            "tabs",
+                        ),
+                    ],
                     body.height.saturating_sub(1).min(2),
                 ),
                 State::Failed { error, .. } => {
@@ -516,9 +529,16 @@ impl Document {
                         hint_focus,
                     )
                 } else {
-                    hint_focus.render_lines(base, body.width, usize::from(max_rows.min(1)))
+                    hint_focus.render_hints(base, body.width, usize::from(max_rows.min(1)))
                 };
-                footer::paint(&mut body, lines, buf);
+                let height = (lines.len() as u16).min(body.height);
+                let area = Rect::new(body.x, body.bottom() - height, body.width, height);
+                footer::record(&lines, area, &mut self.footer_hits);
+                footer::paint(
+                    &mut body,
+                    lines.into_iter().map(|row| row.line).collect(),
+                    buf,
+                );
             }
         }
         match &mut self.state {
@@ -563,6 +583,8 @@ impl Document {
                     .is_active()
                     .then(|| view.footer_with_navigation(body.width, motion, "Esc close"))
                     .flatten();
+                let mut rows = Vec::new();
+                let mut row_offset = 0;
                 let text: ratatui::text::Text<'_> = if let Some(hint) = resize_hint {
                     crate::sidebar_chooser::resize_hint(hint, body.width).into()
                 } else if let Some(footer) = &footer
@@ -577,39 +599,60 @@ impl Document {
                     } else {
                         "close"
                     };
-                    let esc = crate::key_hint::plain(KeyCode::Esc).display_label();
-                    let mut hints = vec![Hint::key(esc, escape)];
+                    let mut hints = vec![footer::key(crate::key_hint::plain(KeyCode::Esc), escape)];
                     let available = footer::key_available(keymap);
                     if self.link.is_some() && available(KeyCode::Enter) {
-                        hints.push(Hint::key("enter", "open link"));
+                        hints.push(footer::key(
+                            crate::key_hint::plain(KeyCode::Enter),
+                            "open link",
+                        ));
                     }
-                    let link = (view.document_links && available(KeyCode::Tab))
-                        .then(|| Hint::key("Tab", "link"));
-                    hints.extend(footer::reading_hints(
-                        keymap,
-                        footer::PagerHints::WithChords,
-                        link,
-                    ));
+                    let [up, down, find, select] =
+                        footer::reading_actions(keymap, footer::PagerHints::WithChords);
+                    let movement: Vec<_> = [up, down]
+                        .into_iter()
+                        .flatten()
+                        .map(|hint| (hint.display_label(), hint))
+                        .collect();
+                    if !movement.is_empty() {
+                        hints.push(Hint::Alternatives(movement, "read"));
+                    }
+                    hints.extend(find.map(|hint| footer::key(hint, "find")));
+                    if view.document_links && available(KeyCode::Tab) {
+                        hints.push(Hint::Action(
+                            "Tab".into(),
+                            "link".into(),
+                            crate::key_hint::plain(KeyCode::Tab).into(),
+                        ));
+                    }
+                    hints.extend(select.map(|hint| footer::key(hint, "select")));
                     let max_rows = usize::from(body.height.saturating_sub(1).min(2));
                     if path_actions_available {
-                        self.path_actions
-                            .footer_lines(
-                                hints,
-                                body.width,
-                                max_rows,
-                                frames,
-                                ['c', 'p'].map(|ch| available(KeyCode::Char(ch))),
-                                hint_focus,
-                            )
+                        rows = self.path_actions.footer_lines(
+                            hints,
+                            body.width,
+                            max_rows,
+                            frames,
+                            ['c', 'p'].map(|ch| available(KeyCode::Char(ch))),
+                            hint_focus,
+                        );
+                        rows.iter()
+                            .map(|row| row.line.clone())
+                            .collect::<Vec<_>>()
                             .into()
                     } else {
                         let query = (!hint_focus.is_active())
                             .then(|| view.search_footer(body.width).map(|(query, _)| query))
                             .flatten();
-                        let rows = max_rows.saturating_sub(usize::from(query.is_some())).min(1);
+                        row_offset = u16::from(query.is_some());
+                        rows = hint_focus.render_hints(
+                            hints,
+                            body.width,
+                            max_rows.saturating_sub(usize::from(row_offset)).min(1),
+                        );
                         query
                             .into_iter()
-                            .chain(hint_focus.render_lines(hints, body.width, rows))
+                            .chain(rows.iter().map(|row| row.line.clone()))
                             .collect::<Vec<_>>()
                             .into()
                     }
@@ -652,6 +695,27 @@ impl Document {
                 if height > 0 {
                     let footer_area =
                         Rect::new(body.x, content.bottom() + gap_height, body.width, height);
+                    footer::record(
+                        &rows,
+                        Rect::new(
+                            footer_area.x,
+                            footer_area.y + row_offset,
+                            footer_area.width,
+                            height.saturating_sub(row_offset),
+                        ),
+                        &mut self.footer_hits,
+                    );
+                    if resize_hint.is_none() && rows.is_empty() && view.has_active_interaction() {
+                        self.footer_hits
+                            .extend(crate::transcript_view::footer_mouse_targets(
+                                &text,
+                                footer_area,
+                                footer
+                                    .as_ref()
+                                    .is_some_and(|footer| footer.cursor_column.is_some()),
+                                &keymap.chords,
+                            ));
+                    }
                     Paragraph::new(text).render(footer_area, buf);
                     if resize_hint.is_none()
                         && let Some(column) = footer.and_then(|footer| footer.cursor_column)

@@ -14,6 +14,29 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 
 #[test]
+fn mouse_search_targets_skip_the_query_and_clip_to_painted_rows() {
+    use crate::key_hint::plain;
+    let footer = ratatui::text::Text::from(vec![
+        navigation_line("enter accept"),
+        navigation_line("ctrl+p older · ctrl+n newer · esc cancel"),
+    ]);
+    let area = Rect::new(3, 4, 45, 2);
+    let hits = footer_mouse_targets(&footer, area, true, &Default::default());
+    assert_eq!(hits.len(), 3);
+    assert!(hits.iter().all(|(_, hit)| hit.y == 5));
+    assert_eq!(hits[2].0, plain(KeyCode::Esc).into());
+    assert!(
+        footer_mouse_targets(
+            &footer,
+            Rect { height: 1, ..area },
+            true,
+            &Default::default()
+        )
+        .is_empty()
+    );
+}
+
+#[test]
 fn selection_at_bottom_restores_footer_without_resuming_following() {
     let cells: Vec<Arc<dyn HistoryCell>> = vec![Arc::new(PlainHistoryCell::new(vec![
         "one".into(),

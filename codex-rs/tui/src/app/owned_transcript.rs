@@ -230,7 +230,18 @@ impl App {
                 }
                 [Some(key), (!primed).then_some(key)]
             }
-            FooterAction::Shortcut(hint) => {
+            FooterAction::Shortcut(hint) | FooterAction::GuideShortcut(hint) => {
+                if matches!(action, FooterAction::GuideShortcut(_)) {
+                    let result = Box::pin(self.handle_tui_event(
+                        tui,
+                        app_server,
+                        TuiEvent::Key(KeyCode::Esc.into()),
+                    ))
+                    .await?;
+                    if !matches!(result, AppRunControl::Continue) {
+                        return Ok(result);
+                    }
+                }
                 let to_event = |binding: crate::key_hint::KeyBinding| {
                     let (code, modifiers) = binding.parts();
                     KeyEvent::new(code, modifiers)
@@ -546,6 +557,11 @@ impl App {
             preserve_pet && tui.terminal.virtual_image_base.is_some() && hud.is_none();
         let mut painted = PaintedConversation::default();
         self.chat_widget.begin_steer_hint_draw();
+        let sidebar_footer_pointer = self
+            .control_hover_pointer(tui)
+            .filter(|mouse| mouse.modifiers.is_empty())
+            .filter(|_| self.chat_widget.mouse_clicks_enabled())
+            .map(|mouse| (mouse.column, mouse.row).into());
         tui.draw_with_shortcut_hud(screen_size.height, hud, |frame| {
             if let Some(backdrop) = backdrop {
                 let viewport = frame.area();
@@ -634,7 +650,7 @@ impl App {
                         .get_mut(&sidebar_parent)
                         .and_then(|pane| pane.active_document())
                     {
-                        if let Some(cursor) = doc.paint(
+                        let cursor = doc.paint(
                             *sidebar,
                             frame,
                             DocumentRenderOptions {
@@ -649,7 +665,14 @@ impl App {
                                 image_protocol: sidebar_image_protocol,
                                 cell_size: self.thread_views.current().transcript_view.cell_size,
                             },
-                        ) && hint_focus.is_active()
+                        );
+                        sidebar_targets.extend(
+                            doc.footer_hits
+                                .iter()
+                                .map(|&(hint, area)| (SidebarTarget::Document(hint), area)),
+                        );
+                        if let Some(cursor) = cursor
+                            && hint_focus.is_active()
                         {
                             frame.cursor_position = Some(cursor);
                         }
@@ -846,9 +869,13 @@ impl App {
                 );
                 sidebar_targets.push((SidebarTarget::Restore, area));
             }
-            if let Some(point) = pointer {
+            if let Some(point) = sidebar_footer_pointer {
                 for &(target, area) in &sidebar_targets {
-                    if matches!(target, SidebarTarget::Footer(_)) && area.contains(point) {
+                    if matches!(
+                        target,
+                        SidebarTarget::Footer(_) | SidebarTarget::Document(_)
+                    ) && area.contains(point)
+                    {
                         frame.buffer.set_style(
                             area,
                             crate::style::hover_style(crate::style::quiet_workspace_style()),

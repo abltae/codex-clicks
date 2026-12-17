@@ -3,6 +3,7 @@
 
 use crate::key_hint::ShortcutHint;
 use crate::style::secondary_text_style;
+use ratatui::layout::Rect;
 use ratatui::style::Styled;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -34,6 +35,8 @@ pub(crate) fn shortcut(keys: &str, label: &str) -> Line<'static> {
 /// Omit unavailable actions entirely. An available button still works without a binding.
 pub(crate) enum Hint<A = ()> {
     Key(String, Cow<'static, str>),
+    Action(String, Cow<'static, str>, A),
+    Alternatives(Vec<(String, A)>, &'static str),
     Button {
         key: Option<String>,
         label: &'static str,
@@ -85,7 +88,7 @@ impl HintFocus {
 
     // Keep the active pane's order. In an inactive pane, put status and primary
     // mouse controls ahead of the focus cue so they survive narrow widths.
-    fn render_hints<A>(
+    pub(crate) fn render_hints<A>(
         self,
         hints: impl IntoIterator<Item = Hint<A>>,
         width: u16,
@@ -96,9 +99,31 @@ impl HintFocus {
         let mut focus_index = 0;
         for hint in hints {
             let (line, action, priority) = match hint {
-                Hint::Key(..) if !active => continue,
-                Hint::Key(keys, label) => (shortcut(&keys, &label), None, false),
-                Hint::Status(line) => (line, None, true),
+                Hint::Key(..) | Hint::Action(..) | Hint::Alternatives(..) if !active => continue,
+                Hint::Key(keys, label) => (shortcut(&keys, &label), Vec::new(), false),
+                Hint::Action(keys, label, action) => {
+                    let line = shortcut(&keys, &label);
+                    let width = line.width() as u16;
+                    (line, vec![(0..width, action)], false)
+                }
+                Hint::Alternatives(keys, label) => {
+                    let mut start = 0;
+                    let mut text = String::new();
+                    let mut targets = Vec::new();
+                    for (key, action) in keys {
+                        if start > 0 {
+                            text.push('/');
+                            start += 1;
+                        }
+                        let end =
+                            start + unicode_width::UnicodeWidthStr::width(key.as_str()) as u16;
+                        targets.push((start..end, action));
+                        text.push_str(&key);
+                        start = end;
+                    }
+                    (shortcut(&text, label), targets, false)
+                }
+                Hint::Status(line) => (line, Vec::new(), true),
                 Hint::Button {
                     key,
                     label,
@@ -109,7 +134,8 @@ impl HintFocus {
                         Some(key) if active => shortcut(&key, label),
                         _ => label.bold().into(),
                     };
-                    (line, Some(action), before_focus)
+                    let width = line.width() as u16;
+                    (line, vec![(0..width, action)], before_focus)
                 }
             };
             if !active && priority {
@@ -120,25 +146,53 @@ impl HintFocus {
             }
         }
         if let Self::Focusable(key, label) = self {
-            items.insert(focus_index, (shortcut(&key.display_label(), label), None));
+            items.insert(
+                focus_index,
+                (shortcut(&key.display_label(), label), Vec::new()),
+            );
         }
         HintLine::wrapped(items, width, max_rows)
     }
 }
 
+type HintTargets<A> = Vec<(std::ops::Range<u16>, A)>;
+
 pub(crate) struct HintLine<A> {
     pub(crate) line: Line<'static>,
-    pub(crate) targets: Vec<(std::ops::Range<u16>, A)>,
+    pub(crate) targets: HintTargets<A>,
 }
 
 impl<A> HintLine<A> {
+    pub(crate) fn paint_targets(&self, area: Rect) -> impl Iterator<Item = (A, Rect)> + '_
+    where
+        A: Copy,
+    {
+        self.targets
+            .iter()
+            .filter(move |(columns, _)| area.height > 0 && columns.end <= area.width)
+            .map(move |(columns, action)| {
+                (
+                    *action,
+                    Rect::new(
+                        area.x + columns.start,
+                        area.y,
+                        columns.end - columns.start,
+                        1,
+                    ),
+                )
+            })
+    }
     /// Wrap complete shortcuts into at most `max_rows`, marking any remaining overflow.
-    fn wrapped(hints: Vec<(Line<'static>, Option<A>)>, width: u16, max_rows: usize) -> Vec<Self> {
+    fn wrapped(
+        hints: Vec<(Line<'static>, HintTargets<A>)>,
+        width: u16,
+        max_rows: usize,
+    ) -> Vec<Self> {
         if max_rows == 0 || hints.is_empty() {
             return Vec::new();
         }
         if max_rows == 1 {
-            return vec![Self::new(hints, width)];
+            return vec![Self::with_targets(hints, width)];
         }
         let mut rows = wrap_hint_rows(
             hints,
@@ -150,16 +204,38 @@ impl<A> HintLine<A> {
         let mut lines = Vec::new();
         while let Some(row) = rows.next() {
             if lines.len() + 1 == max_rows {
-                lines.push(Self::new(row.into_iter().chain(rows.flatten()), width));
+                lines.push(Self::with_targets(
+                    row.into_iter().chain(rows.flatten()),
+                    width,
+                ));
                 break;
             }
-            lines.push(Self::new(row, width));
+            lines.push(Self::with_targets(row, width));
         }
         lines
     }
 
     pub(crate) fn new(
         hints: impl IntoIterator<Item = (Line<'static>, Option<A>)>,
+        width: u16,
+    ) -> Self {
+        Self::with_targets(
+            hints.into_iter().map(|(line, action)| {
+                let width = line.width() as u16;
+                (
+                    line,
+                    action
+                        .into_iter()
+                        .map(|action| (0..width, action))
+                        .collect(),
+                )
+            }),
+            width,
+        )
+    }
+
+    fn with_targets(
+        hints: impl IntoIterator<Item = (Line<'static>, HintTargets<A>)>,
         width: u16,
     ) -> Self {
         let mut hints = hints.into_iter().peekable();
@@ -181,9 +257,9 @@ impl<A> HintLine<A> {
                 line.push_span(" · ".set_style(secondary_text_style()));
             }
             line.extend(hint.spans);
-            if let Some(action) = action {
-                targets.push((start as u16..next as u16, action));
-            }
+            targets.extend(action.into_iter().map(|(range, action)| {
+                (start as u16 + range.start..start as u16 + range.end, action)
+            }));
             end = next;
         }
         Self { line, targets }

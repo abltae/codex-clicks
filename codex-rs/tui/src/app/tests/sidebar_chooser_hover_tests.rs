@@ -4,6 +4,57 @@ use super::*;
 use pretty_assertions::assert_eq;
 
 #[tokio::test]
+async fn mouse_sidebar_chooser_down_hint_moves_the_choice() -> Result<()> {
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let parent = ThreadId::new();
+    app.configure_test_thread(parent);
+    app.chat_widget.replay_thread_turns(
+        vec![test_turn("parent-turn", TurnStatus::Completed, Vec::new())],
+        crate::chatwidget::ReplayKind::ResumeInitialMessages,
+    );
+    app.bind_thread_view(Some(parent));
+    app.primary_thread_id = Some(parent);
+    let pane = app.sidebar_mut();
+    pane.show(
+        sidebar::SidebarContent::Chooser,
+        sidebar::PaneFocus::Sidebar,
+    );
+    pane.update_saved_chats(vec![ThreadId::new().into()]);
+    pane.choice = 0;
+    enable_side_retention(&mut app)?;
+    app.local_settings.tui.animations = false;
+    app.local_settings.tui.sidebar_width_percent = Some(40);
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let mut server = start_config_write_test_app_server(&app).await?;
+    let frame = side_frame(&mut app, &mut tui, Size::new(160, 24))?;
+    let hit = app
+        .conversation_frame
+        .sidebar_targets
+        .iter()
+        .find_map(|(target, hit)| {
+            matches!(
+                target,
+                side_focus::SidebarTarget::Footer(crate::sidebar_chooser::ChooserAction::Navigate(
+                    crate::keymap::ListAction::MoveDown
+                ))
+            )
+            .then_some(*hit)
+        })
+        .unwrap_or_else(|| panic!("missing chooser move hint:\n{frame}"));
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), hit.x),
+        (MouseEventKind::Up(MouseButton::Left), hit.x),
+    ] {
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(kind, column, hit.y)))
+            .await?;
+    }
+    assert_eq!(app.sidebar().unwrap().choice, 1);
+    server.shutdown().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn hovering_a_saved_chat_highlights_both_lines_without_moving_selection() -> Result<()> {
     let (mut app, _events, _ops) = make_test_app_with_channels().await;
     let parent = ThreadId::new();

@@ -486,7 +486,12 @@ fn footer_lines(width: usize) -> Vec<Line<'static>> {
     )
 }
 
-pub(super) fn render(props: &FooterProps, area: Rect, buf: &mut Buffer) {
+pub(super) fn render(
+    props: &FooterProps,
+    area: Rect,
+    buf: &mut Buffer,
+    pointer: Option<&super::footer_mouse::FooterPointer>,
+) {
     let mut lines = guide_lines(props, area.width, usize::from(area.height));
     let height = usize::from(area.height);
     if lines.len() > height && height > 0 {
@@ -498,6 +503,71 @@ pub(super) fn render(props: &FooterProps, area: Rect, buf: &mut Buffer) {
             lines.push(Line::from("… resize to see all").dim());
         }
         lines.extend(footer);
+    }
+    if let Some(pointer) = pointer {
+        let entries = bindings(props);
+        for (line, row) in lines.iter().zip(area.rows()) {
+            let mut x = 0;
+            for (index, span) in line.spans.iter().enumerate() {
+                let start = x;
+                x += span.width();
+                if span.style.fg != Some(accent_color()) || x > usize::from(row.width) {
+                    continue;
+                }
+                let Some(padding) = line
+                    .spans
+                    .get(index + 1)
+                    .filter(|span| !span.content.is_empty() && span.content.trim().is_empty())
+                else {
+                    continue;
+                };
+                let Some(action) = line.spans.get(index + 2) else {
+                    continue;
+                };
+                let Some(entry) = entries
+                    .iter()
+                    .flat_map(|(_, entries)| entries)
+                    .find(|entry| {
+                        action.content.as_ref() == entry.action
+                            && entry
+                                .keys
+                                .into_iter()
+                                .flatten()
+                                .map(ShortcutHint::display_label)
+                                .collect::<Vec<_>>()
+                                .join(" / ")
+                                == span.content
+                    })
+                else {
+                    continue;
+                };
+                // Leaving the guide open while replaying a key can invoke its layer switch.
+                // Only replay contextual shortcuts that have the same meaning in the composer.
+                if matches!(
+                    entry.action,
+                    "Paste image" | "Send message" | "Queue message"
+                ) {
+                    continue;
+                }
+                let mut offset = start;
+                let mut keys = entry.keys.into_iter().flatten().peekable();
+                while let Some(key) = keys.next() {
+                    let key_width = ratatui::text::Span::raw(key.display_label()).width();
+                    let end = if keys.peek().is_none() {
+                        x + padding.width() + action.width()
+                    } else {
+                        offset + key_width
+                    };
+                    if end <= usize::from(row.width) {
+                        pointer.record(
+                            super::FooterAction::GuideShortcut(key),
+                            Rect::new(row.x + offset as u16, row.y, (end - offset) as u16, 1),
+                        );
+                    }
+                    offset += key_width + 3;
+                }
+            }
+        }
     }
     Paragraph::new(lines).render(area, buf);
 }

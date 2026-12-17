@@ -24,6 +24,8 @@ pub(crate) struct TranscriptOverlay {
     pending_highlight: Option<usize>,
     content_area: Rect,
     hover: Option<ratatui::layout::Position>,
+    footer_pointer: Box<crate::bottom_pane::footer_mouse::FooterPointer>,
+    chord_keymap: Arc<crate::keymap::RuntimeChordKeymap>,
     cursor: Option<(u16, u16)>,
     notice: Option<String>,
     pending_notice_id: Option<u64>,
@@ -85,6 +87,8 @@ impl TranscriptOverlay {
             pending_highlight: None,
             content_area: Rect::default(),
             hover: None,
+            footer_pointer: Default::default(),
+            chord_keymap: Default::default(),
             cursor: None,
             notice: None,
             pending_notice_id: None,
@@ -101,6 +105,7 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer) {
+        self.footer_pointer.clear_geometry();
         Clear.render(area, buf);
         let browsing = self.browsing_footer.is_some()
             && !self.has_active_interaction()
@@ -177,10 +182,27 @@ impl TranscriptOverlay {
                     footer.text = notice.into();
                 }
             }
-            Paragraph::new(footer.text).render(
-                Rect::new(status.x, status.y, status.width, /*height*/ 3).intersection(area),
-                buf,
-            );
+            let footer_area =
+                Rect::new(status.x, status.y, status.width, /*height*/ 3).intersection(area);
+            if self.notice.is_none() {
+                for (key, hit) in crate::transcript_view::footer_mouse_targets(
+                    &footer.text,
+                    footer_area,
+                    footer.cursor_column.is_some(),
+                    &self.chord_keymap,
+                ) {
+                    self.footer_pointer
+                        .record(crate::bottom_pane::FooterAction::Shortcut(key), hit);
+                }
+            }
+            Paragraph::new(footer.text).render(footer_area, buf);
+            if self.view.mouse_clicks_enabled
+                && let Some((_, hit)) = self
+                    .hover
+                    .and_then(|point| self.footer_pointer.target_at(point))
+            {
+                buf.set_style(hit, crate::style::control_hover_style());
+            }
         } else {
             if let Some(notice) = &self.notice {
                 Line::from(notice.as_str()).dim().render(status, buf);
@@ -303,11 +325,54 @@ impl TranscriptOverlay {
                     .disclosure_hover_area(point)
                     .or_else(|| self.view.activity_body_hover_area(point))
                     .or_else(|| self.view.prompt_hover_area(point))
+                    .or_else(|| self.footer_pointer.target_at(point).map(|(_, hit)| hit))
             })
             .flatten()
     }
 
     pub(crate) fn handle_input(&mut self, tui: &mut tui::Tui, event: TuiEvent) {
+        use crate::bottom_pane::FooterAction;
+        use crate::bottom_pane::pointer_click::PointerOutcome;
+        use crate::key_hint::ShortcutHint;
+        if let TuiEvent::Mouse(mouse) = &event
+            && self.view.mouse_clicks_enabled
+        {
+            match self.footer_pointer.handle(*mouse) {
+                PointerOutcome::Clicked(FooterAction::Shortcut(hint)) => {
+                    let key = match hint {
+                        ShortcutHint::Single(binding) => {
+                            let (code, modifiers) = binding.parts();
+                            Some(KeyEvent::new(code, modifiers))
+                        }
+                        ShortcutHint::Chord { prefix, completion } => self
+                            .chord_keymap
+                            .bindings
+                            .iter()
+                            .find(|binding| {
+                                binding.chord.prefix == prefix
+                                    && binding.chord.completion == completion
+                                    && matches!(
+                                        binding.action.context,
+                                        crate::keymap::KeymapContext::Pager
+                                            | crate::keymap::KeymapContext::Global
+                                    )
+                            })
+                            .and_then(|binding| crate::keymap::dispatch_event(binding.action)),
+                    };
+                    if let Some(key) = key
+                        && let Some(action) = self.handle_key(key)
+                    {
+                        self.apply_action(tui, action);
+                    }
+                    tui.frame_requester().schedule_frame();
+                    return;
+                }
+                PointerOutcome::Consumed | PointerOutcome::Clicked(_) => return,
+                PointerOutcome::Ignored => {}
+            }
+        } else {
+            self.footer_pointer.reset();
+        }
         let action = match event {
             TuiEvent::Key(key) => self.handle_key(key),
             TuiEvent::Mouse(mut mouse) => {
@@ -354,6 +419,7 @@ impl TranscriptOverlay {
     }
 
     pub(crate) fn set_keymap_bindings(&mut self, keymap: &RuntimeKeymap) {
+        self.chord_keymap.clone_from(&keymap.chords);
         self.keymap.clone_from(&keymap.pager);
         self.find_transcript.clone_from(&keymap.app.find_transcript);
         self.select_transcript

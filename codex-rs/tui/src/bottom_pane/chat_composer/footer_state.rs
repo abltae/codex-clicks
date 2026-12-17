@@ -391,6 +391,24 @@ impl super::ChatComposer {
         {
             mode.right_aligned().render(bottom_row, buf);
         }
+        let target_height = if self.footer.flash_visible() && footer.cursor_column.is_none() {
+            last_row
+        } else {
+            text.lines.len() as u16
+        };
+        let target_area = Rect {
+            height: target_height,
+            ..hint_area
+        };
+        for (key, hit) in crate::transcript_view::footer_mouse_targets(
+            &text,
+            target_area,
+            footer.cursor_column.is_some(),
+            &self.chord_keymap,
+        ) {
+            self.footer_pointer
+                .record(crate::bottom_pane::FooterAction::Shortcut(key), hit);
+        }
         Paragraph::new(text).render(hint_area, buf);
     }
 

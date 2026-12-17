@@ -295,6 +295,8 @@ pub(super) struct AgentsOverviewView {
     pub(super) dock_focused: Option<bool>,
     pub(super) hint_focus: crate::footer_hint::HintFocus,
     pub(super) hosted_in_dock: bool,
+    pointer:
+        crate::bottom_pane::pointer_click::PlainClick<command_center::navigation::PointerTarget>,
     dot_rows: Vec<(usize, command_center::DotRow)>,
     pub(super) dot_notice: Option<&'static str>,
     use_theme_colors: bool,
@@ -374,6 +376,7 @@ impl AgentsOverviewView {
             dock_focused: None,
             hint_focus: crate::footer_hint::HintFocus::Active,
             hosted_in_dock: false,
+            pointer: Default::default(),
             editor_keymap: keymap.clone(),
             use_theme_colors,
             rows,
@@ -846,7 +849,57 @@ impl BottomPaneView for AgentsOverviewView {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.pointer.reset();
         self.handle_task_key(key, || {});
+    }
+
+    fn mouse_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
+        AgentsOverviewView::mouse_hover_area(self, point)
+    }
+
+    fn handle_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        use crate::bottom_pane::pointer_click::PointerOutcome;
+        use command_center::navigation::PointerTarget;
+        if self.scroll_mouse(event) {
+            self.pointer.reset();
+            return true;
+        }
+        let mut pointer = std::mem::take(&mut self.pointer);
+        let outcome = pointer.handle_same_target(event, |x, y| {
+            self.pointer_target((x, y).into()).map(|(target, _)| target)
+        });
+        self.pointer = pointer;
+        match outcome {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(PointerTarget::Shortcut(hint)) => {
+                let key = match hint {
+                    ShortcutHint::Single(binding) => {
+                        let (code, modifiers) = binding.parts();
+                        Some(KeyEvent::new(code, modifiers))
+                    }
+                    ShortcutHint::Chord { prefix, completion } => self
+                        .editor_keymap
+                        .chords
+                        .bindings
+                        .iter()
+                        .find(|binding| {
+                            binding.chord.prefix == prefix
+                                && binding.chord.completion == completion
+                                && self.keymap_contexts().contains_action(binding.action)
+                        })
+                        .and_then(|binding| crate::keymap::dispatch_event(binding.action)),
+                };
+                if let Some(key) = key {
+                    self.handle_key_event(key);
+                }
+                true
+            }
+            PointerOutcome::Clicked(_) => {
+                self.click_row((event.column, event.row).into());
+                true
+            }
+        }
     }
 }
 

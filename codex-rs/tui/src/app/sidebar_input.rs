@@ -16,6 +16,7 @@ pub(super) enum SidebarTarget {
     Tab(TabTarget<SidebarTab>),
     Row(usize),
     Footer(ChooserAction),
+    Document(crate::key_hint::ShortcutHint),
     Restore,
 }
 
@@ -33,6 +34,7 @@ enum PointerResult {
     Unhandled,
     Continue,
     Chooser(ChooserAction),
+    Document(crate::key_hint::ShortcutHint),
     Action(SidebarAction),
 }
 
@@ -61,6 +63,20 @@ impl App {
                 PointerResult::Consumed => return true,
                 PointerResult::Unhandled => return false,
                 PointerResult::Continue => None,
+                PointerResult::Document(hint) => {
+                    if self.focused_document().is_some()
+                        && let Err(err) = self
+                            .dispatch_footer_mouse_action(
+                                tui,
+                                server,
+                                crate::bottom_pane::FooterAction::Shortcut(hint),
+                            )
+                            .await
+                    {
+                        self.chat_widget.add_error_message(err.to_string());
+                    }
+                    return true;
+                }
                 PointerResult::Action(action) => {
                     let result = match action {
                         SidebarAction::StepTab(step) => {
@@ -153,12 +169,15 @@ impl App {
         {
             let down = matches!(mouse.kind, MouseEventKind::Down(_));
             let pressed = self.sidebar_press.take();
-            if over_strip || over_chooser || over_restore || pressed.is_some() {
+            if !self.chat_widget.mouse_clicks_enabled() || !mouse.modifiers.is_empty() {
+                return PointerResult::Continue;
+            }
+            let hit = frame
+                .sidebar_targets
+                .iter()
+                .find(|(_, area)| area.contains(point));
+            if over_strip || over_chooser || over_restore || pressed.is_some() || hit.is_some() {
                 let current = self.sidebar().map(sidebar::SidebarPane::input_state);
-                let hit = frame
-                    .sidebar_targets
-                    .iter()
-                    .find(|(_, area)| area.contains(point));
                 let can_press = frame.sidebar_input == current && self.pane_resize.is_none();
                 let candidate = if can_press {
                     hit.zip(current)
@@ -215,6 +234,9 @@ impl App {
                     }
                     SidebarTarget::Footer(action) if button == MouseButton::Left => {
                         return PointerResult::Chooser(action);
+                    }
+                    SidebarTarget::Document(hint) if button == MouseButton::Left => {
+                        return PointerResult::Document(hint);
                     }
                     _ => return PointerResult::Consumed,
                 }

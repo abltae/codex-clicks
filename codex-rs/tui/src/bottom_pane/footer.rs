@@ -262,7 +262,7 @@ pub(crate) fn render_footer_from_props(
     show_queue_hint: bool,
 ) {
     if matches!(props.mode, FooterMode::ShortcutOverlay(_)) {
-        shortcut_overlay::render(props, inset_footer_hint_area(area), buf);
+        shortcut_overlay::render(props, inset_footer_hint_area(area), buf, None);
         return;
     }
     Paragraph::new(prefix_lines(

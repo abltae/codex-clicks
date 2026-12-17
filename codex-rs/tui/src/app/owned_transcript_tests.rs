@@ -2526,6 +2526,44 @@ async fn fullscreen_composer_remote_images_leave_an_editable_prompt_row() -> Res
 }
 
 #[tokio::test]
+async fn mouse_transcript_find_footer_cancels_search() -> Result<()> {
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    app.transcript_view.begin_search();
+    let size = tui.terminal.size()?;
+    app.render_owned_transcript(&mut tui, size)?;
+    let buffer = tui.terminal.previous_buffer();
+    let target = buffer
+        .area
+        .positions()
+        .filter_map(|point| app.chat_widget.mouse_hover_area(point))
+        .max_by_key(|hit| hit.x)
+        .unwrap();
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        mouse(MouseEventKind::Down(MouseButton::Left), target.x, target.y),
+    )
+    .await?;
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            target.x + 1,
+            target.y,
+        ),
+    )
+    .await?;
+    assert!(!app.transcript_view.is_search_editing());
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mouse_hover_repaints_picker_rows_and_keyboard_clears_them() -> Result<()> {
     use crate::bottom_pane::SelectionItem;
     use crate::bottom_pane::SelectionViewParams;

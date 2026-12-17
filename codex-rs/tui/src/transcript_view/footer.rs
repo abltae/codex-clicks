@@ -6,12 +6,135 @@
 use super::*;
 use crate::bottom_pane::TranscriptFooter;
 use crate::footer_hint::first_fitting_line;
+use crate::key_hint::KeyBinding;
+use crate::key_hint::ShortcutHint;
 use crate::key_hint::key_label_spans;
 use crate::motion::MotionMode;
 use crate::motion::shimmer_text;
 use crate::style::accent_color;
 use crossterm::event::KeyCode;
 use unicode_width::UnicodeWidthStr;
+
+fn navigation_binding(label: &str) -> Option<KeyBinding> {
+    let label = label
+        .replace("⌃", "ctrl-")
+        .replace('^', "ctrl-")
+        .replace('⇧', "shift-")
+        .replace('⌥', "alt-")
+        .replace('⌘', "super-")
+        .replace("ctrl+", "ctrl-")
+        .replace("shift+", "shift-")
+        .replace("alt+", "alt-")
+        .replace("super+", "super-")
+        .replace('↑', "up")
+        .replace('↓', "down")
+        .replace('←', "left")
+        .replace('→', "right");
+    let label = match label.as_str() {
+        "Esc" => "esc",
+        "Tab" => "tab",
+        "pgup" => "page-up",
+        "pgdn" => "page-down",
+        _ => label.as_str(),
+    };
+    crate::keymap::parse_keybinding(label)
+}
+
+pub(crate) fn footer_mouse_targets(
+    text: &ratatui::text::Text<'_>,
+    area: Rect,
+    query_row: bool,
+    chord_keymap: &crate::keymap::RuntimeChordKeymap,
+) -> Vec<(ShortcutHint, Rect)> {
+    let mut hits = Vec::new();
+    let key_style = key_label_spans("").remove(0).style;
+    for (line, row) in text
+        .lines
+        .iter()
+        .zip(area.rows())
+        .skip(usize::from(query_row))
+    {
+        let mut x = 0;
+        for (index, span) in line.spans.iter().enumerate() {
+            let start = x;
+            x += span.width();
+            if span.style != key_style || x > usize::from(row.width) {
+                continue;
+            }
+            let label = span.content.as_ref();
+            let description = line
+                .spans
+                .get(index + 1)
+                .filter(|span| span.content.as_ref() != " · ");
+            let chord = chord_keymap
+                .bindings
+                .iter()
+                .filter(|binding| {
+                    matches!(
+                        binding.action.context,
+                        crate::keymap::KeymapContext::Pager | crate::keymap::KeymapContext::Global
+                    )
+                })
+                .find_map(|binding| {
+                    let hint = ShortcutHint::Chord {
+                        prefix: binding.chord.prefix,
+                        completion: binding.chord.completion,
+                    };
+                    (hint.display_label() == label).then_some(hint)
+                });
+            if let Some(hint) = chord.or_else(|| navigation_binding(label).map(Into::into)) {
+                let width = description
+                    .map_or(x, |span| x + span.width())
+                    .min(row.width.into())
+                    - start;
+                hits.push((
+                    hint,
+                    Rect::new(row.x + start as u16, row.y, width as u16, 1),
+                ));
+                continue;
+            }
+            let mut offset = start;
+            for part in label.split('/') {
+                let width = part.width();
+                let directions = match part {
+                    "arrows" => "←↓↑→",
+                    "shift+arrows" => "←↓↑→",
+                    "hjkl" => "hjkl",
+                    _ => "",
+                };
+                if !directions.is_empty() {
+                    for (index, ch) in directions.chars().enumerate() {
+                        let from = index * width / 4;
+                        let to = (index + 1) * width / 4;
+                        let key = if part == "shift+arrows" {
+                            format!("shift+{ch}")
+                        } else {
+                            ch.to_string()
+                        };
+                        if let Some(binding) = navigation_binding(&key) {
+                            hits.push((
+                                binding.into(),
+                                Rect::new(
+                                    row.x + (offset + from) as u16,
+                                    row.y,
+                                    (to - from) as u16,
+                                    1,
+                                ),
+                            ));
+                        }
+                    }
+                } else if let Some(binding) = navigation_binding(part) {
+                    hits.push((
+                        binding.into(),
+                        Rect::new(row.x + offset as u16, row.y, width as u16, 1),
+                    ));
+                }
+                offset += width + 1;
+            }
+        }
+    }
+    hits
+}
 
 impl TranscriptView {
     pub(crate) fn footer_with_navigation(
@@ -317,6 +440,7 @@ pub(super) fn navigation_line(navigation: &str) -> Line<'static> {
             " copy+↓",
             " extend cells",
             " extend",
+            " mark text",
             " expand",
             " shrink",
             " move in cell",

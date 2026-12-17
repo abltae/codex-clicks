@@ -17,6 +17,7 @@ pub(crate) use document::DocumentTarget;
 mod dot_navigation;
 mod follow_control;
 mod footer;
+pub(crate) use footer::footer_mouse_targets;
 mod image_requests;
 mod input;
 mod layout;

@@ -18,6 +18,8 @@ My fork of the [OpenAI Codex CLI](https://github.com/openai/codex) adds mouse cl
 - Click a sign-in method in onboarding. In folder access prompts, click the choice and the confirmation hint to grant trust, or click the back or quit action.
 - Scroll with the wheel, drag the scrollbar thumb, or click the track, arrows, and `↑/↓ N more` rows.
 - Expand or collapse tool results in the transcript, and click a previous session in `/resume` or `/fork`.
+- Click transcript search and selection shortcuts, and use the displayed path, link, and navigation controls in the sidebar document reader or chooser.
+- Click actions in the shortcut guide’s list to run them, or use the same row and footer controls in the docked and undocked Agents views.
 
 ## Demo
 

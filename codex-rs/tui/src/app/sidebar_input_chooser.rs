@@ -74,6 +74,25 @@ impl App {
             area: chooser_area,
             selection_visible,
         } = *context;
+        if let Some(ChooserAction::Navigate(action)) = pointer_action {
+            let area = chooser_area.unwrap_or_else(|| tui.terminal.last_known_screen_size.into());
+            let pane = self.sidebar_mut();
+            if pane.showing_file_path {
+                if let Some(file) = pane.chat_tabs().file(pane.choice) {
+                    pane.file_path_scroll = sidebar_chooser::scroll_file_path(
+                        sidebar_chooser::file_path_areas(area)[0],
+                        &file.path,
+                        pane.file_path_scroll,
+                        action,
+                    );
+                }
+            } else {
+                (pane.choice, pane.chooser_scroll) =
+                    sidebar_chooser::navigate(area, pane.chat_tabs(), pane.choice, action);
+            }
+            tui.frame_requester().schedule_frame();
+            return ChooserInput::Consumed;
+        }
         match event {
             TuiEvent::Mouse(_) if let Some(action) = pointer_action => ChooserInput::Action {
                 action,
@@ -282,7 +301,10 @@ impl App {
                         OpenTarget::NewChat
                     }
                 }),
-            ChooserAction::Back | ChooserAction::Hide | ChooserAction::FilePath => None,
+            ChooserAction::Back
+            | ChooserAction::Hide
+            | ChooserAction::FilePath
+            | ChooserAction::Navigate(_) => None,
         };
         match &target {
             Some(OpenTarget::Agent(agent)) => {
@@ -383,7 +405,7 @@ impl App {
                     _ => None,
                 },
                 ChooserAction::Back => pane.selected_chat(),
-                ChooserAction::Hide | ChooserAction::FilePath => None,
+                ChooserAction::Hide | ChooserAction::FilePath | ChooserAction::Navigate(_) => None,
             };
             if let Some(id) = target {
                 if let Some(parent) = self.current_displayed_thread_id() {

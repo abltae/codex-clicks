@@ -1,6 +1,7 @@
 //! Builds preview shortcuts and reserves only the footer rows that are actually used.
 
 use crate::footer_hint::Hint;
+use crate::footer_hint::HintLine;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
 use crate::key_hint::ShortcutHint;
@@ -24,6 +25,27 @@ pub(in crate::app) fn reading_hints(
     pager_hints: PagerHints,
     link: Option<Hint>,
 ) -> impl Iterator<Item = Hint> {
+    let [up, down, find, select] = reading_actions(keymap, pager_hints);
+    let movement = [up, down]
+        .into_iter()
+        .flatten()
+        .map(ShortcutHint::display_label)
+        .collect::<Vec<_>>()
+        .join("/");
+    [
+        (!movement.is_empty()).then(|| Hint::key(movement, "read")),
+        find.map(|hint| Hint::key(hint.display_label(), "find")),
+        link,
+        select.map(|hint| Hint::key(hint.display_label(), "select")),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+pub(super) fn reading_actions(
+    keymap: &RuntimeKeymap,
+    pager_hints: PagerHints,
+) -> [Option<ShortcutHint>; 4] {
     let pager = &keymap.pager;
     let hint = |action, bindings: &[KeyBinding]| match pager_hints {
         PagerHints::SingleKeys => {
@@ -31,27 +53,28 @@ pub(in crate::app) fn reading_hints(
         }
         PagerHints::WithChords => pager.primary_hint(action, bindings),
     };
-    let movement = [
+    [
         hint("scroll_up", &pager.scroll_up),
         hint("scroll_down", &pager.scroll_down),
-    ]
-    .into_iter()
-    .flatten()
-    .map(crate::key_hint::ShortcutHint::display_label)
-    .collect::<Vec<_>>()
-    .join("/");
-    [
-        (!movement.is_empty()).then(|| Hint::key(movement, "read")),
         hint("find", &pager.find)
-            .or_else(|| keymap.primary_hint(KeymapContext::Global, "find_transcript"))
-            .map(|hint| Hint::key(hint.display_label(), "find")),
-        link,
-        keymap
-            .primary_hint(KeymapContext::Global, "select_transcript")
-            .map(|hint| Hint::key(hint.display_label(), "select")),
+            .or_else(|| keymap.primary_hint(KeymapContext::Global, "find_transcript")),
+        keymap.primary_hint(KeymapContext::Global, "select_transcript"),
     ]
-    .into_iter()
-    .flatten()
+}
+
+pub(super) fn key(key: impl Into<ShortcutHint>, label: &'static str) -> Hint<ShortcutHint> {
+    let key = key.into();
+    Hint::Action(key.display_label(), label.into(), key)
+}
+
+pub(super) fn record(
+    rows: &[HintLine<ShortcutHint>],
+    area: Rect,
+    hits: &mut Vec<(ShortcutHint, Rect)>,
+) {
+    for (row, area) in rows.iter().zip(area.rows()) {
+        hits.extend(row.paint_targets(area));
+    }
 }
 
 pub(super) fn key_available(keymap: &RuntimeKeymap) -> impl Fn(KeyCode) -> bool + '_ {
