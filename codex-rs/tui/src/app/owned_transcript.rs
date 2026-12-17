@@ -51,6 +51,7 @@ pub(super) struct ConversationFrame {
     pub(super) sidebar_input: Option<sidebar::SidebarInputState>,
     pub(super) sidebar_targets: Vec<(SidebarTarget, Rect)>,
     pub(super) close_buttons: [Rect; 2],
+    pub(super) close_footer: Vec<(KeyCode, Rect)>,
     /// A dialog can obscure neighboring content in the terminal's completed buffer.
     behind_dialog: Option<ratatui::buffer::Buffer>,
     caller_images: Vec<ImagePlacement>,
@@ -902,6 +903,7 @@ impl App {
                 );
             }
             self.conversation_frame.close_buttons = Default::default();
+            let mut close_footer = Vec::new();
             if let Some(close) = self.sidebar().and_then(|pane| pane.close.as_ref()) {
                 // A resize can collapse an unfocused sidebar while its confirmation is open.
                 let viewport = frame.area();
@@ -915,13 +917,14 @@ impl App {
                     width: column.width,
                     ..viewport
                 };
-                let buttons = close.paint(area, frame.buffer);
+                let buttons = close.paint(area, frame.buffer, &mut close_footer);
                 frame
                     .image_placements
                     .retain(|image| !area.intersects(image.area));
                 frame.cursor_position = None;
                 self.conversation_frame.close_buttons = buttons;
             }
+            self.conversation_frame.close_footer = close_footer;
             if let Some(area) = self.hover_target_area(hover_mouse, frame.buffer) {
                 super::link_hover::paint_hover_foreground(area, frame.buffer);
             }

@@ -541,12 +541,7 @@ pub(super) fn render(
                 else {
                     continue;
                 };
-                // Leaving the guide open while replaying a key can invoke its layer switch.
-                // Only replay contextual shortcuts that have the same meaning in the composer.
-                if matches!(
-                    entry.action,
-                    "Paste image" | "Send message" | "Queue message"
-                ) {
+                if matches!(entry.action, "Send message" | "Queue message") {
                     continue;
                 }
                 let mut offset = start;

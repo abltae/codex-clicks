@@ -3,6 +3,8 @@
 
 use super::*;
 use crate::app_server_session::SideChatStorage;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::footer_hint;
 use crate::sidebar_tab_strip::SidebarTab;
 use ratatui::buffer::Buffer;
@@ -16,10 +18,16 @@ pub(super) struct Confirmation {
     pub(super) target: ThreadId,
     message: String,
     confirm: bool,
+    footer_click: PlainClick<(KeyCode, Rect)>,
 }
 
 impl Confirmation {
-    pub(super) fn paint(&self, area: Rect, buf: &mut Buffer) -> [Rect; 2] {
+    pub(super) fn paint(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        hits: &mut Vec<(KeyCode, Rect)>,
+    ) -> [Rect; 2] {
         ratatui::widgets::Clear.render(area, buf);
         if area.width < 3 || area.height < 3 {
             return Default::default();
@@ -52,17 +60,19 @@ impl Confirmation {
             Line::from(label).style(style).render(button, buf);
         }
         if let Some(footer) = body.rows().nth(offset + 2) {
-            footer_hint::HintFocus::Active
-                .render_row(
-                    [
-                        footer_hint::Hint::key("←/→", "choose"),
-                        footer_hint::Hint::key("Enter", "confirm"),
-                        footer_hint::Hint::key("Esc", "cancel"),
-                    ],
-                    footer.width,
-                )
-                .line
-                .render(footer, buf);
+            let row = footer_hint::HintFocus::Active.render_row(
+                [
+                    footer_hint::Hint::Alternatives(
+                        vec![("←".into(), KeyCode::Left), ("→".into(), KeyCode::Right)],
+                        "choose",
+                    ),
+                    footer_hint::Hint::Action("Enter".into(), "confirm".into(), KeyCode::Enter),
+                    footer_hint::Hint::Action("Esc".into(), "cancel".into(), KeyCode::Esc),
+                ],
+                footer.width,
+            );
+            hits.extend(row.paint_targets(footer));
+            row.line.render(footer, buf);
         }
         buttons
     }
@@ -153,6 +163,7 @@ pub(super) async fn request(
         .map(str::to_owned)
         .unwrap_or_else(|| format!("Side chat {}", ordinal + 1));
     app.conversation_frame.close_buttons = Default::default();
+    app.conversation_frame.close_footer.clear();
     let verb = match action {
         Action::CloseTab => "Close",
         Action::Archive => "Archive",
@@ -171,6 +182,7 @@ pub(super) async fn request(
             )
         ),
         confirm: false,
+        footer_click: PlainClick::default(),
     });
     tui.frame_requester().schedule_frame();
     Ok(())
@@ -199,7 +211,36 @@ pub(super) async fn handle(
         );
     }
     let buttons = app.conversation_frame.close_buttons;
-    let accept = match event {
+    let footer_key = match event {
+        TuiEvent::Mouse(mouse)
+            if app
+                .thread_views
+                .current()
+                .chat_widget
+                .mouse_clicks_enabled() =>
+        {
+            match confirmation
+                .footer_click
+                .handle_same_target(*mouse, |x, y| {
+                    app.conversation_frame
+                        .close_footer
+                        .iter()
+                        .copied()
+                        .find(|(_, area)| area.contains((x, y).into()))
+                }) {
+                PointerOutcome::Clicked((key, _)) => Some(TuiEvent::Key(key.into())),
+                PointerOutcome::Consumed => return true,
+                PointerOutcome::Ignored => None,
+            }
+        }
+        TuiEvent::Key(_) | TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume => {
+            confirmation.footer_click.reset();
+            None
+        }
+        _ => None,
+    };
+    let decision = footer_key.as_ref().unwrap_or(event);
+    let accept = match decision {
         TuiEvent::Key(key) if key.kind == KeyEventKind::Press && key.modifiers.is_empty() => {
             match key.code {
                 KeyCode::Tab | KeyCode::Left | KeyCode::Right => {
@@ -213,7 +254,15 @@ pub(super) async fn handle(
                 _ => return true,
             }
         }
-        TuiEvent::Mouse(mouse) if mouse.kind == MouseEventKind::Down(MouseButton::Left) => {
+        TuiEvent::Mouse(mouse)
+            if mouse.kind == MouseEventKind::Down(MouseButton::Left)
+                && mouse.modifiers.is_empty()
+                && app
+                    .thread_views
+                    .current()
+                    .chat_widget
+                    .mouse_clicks_enabled() =>
+        {
             let Some(index) = buttons
                 .iter()
                 .position(|button| button.contains((mouse.column, mouse.row).into()))

@@ -5797,6 +5797,34 @@ async fn side_close_key_cannot_accept_a_replacing_approval() -> Result<()> {
     let enter = KeyEvent::from(KeyCode::Enter);
     side_frame(&mut app, &mut tui, even)?;
     assert!(app.sidebar().unwrap().close.is_some());
+    let cancel = app
+        .conversation_frame
+        .close_footer
+        .iter()
+        .find_map(|(key, hit)| (*key == KeyCode::Esc).then_some(*hit))
+        .expect("close confirmation paints the cancel hint");
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), cancel.x),
+        (MouseEventKind::Drag(MouseButton::Left), cancel.x + 1),
+        (MouseEventKind::Up(MouseButton::Left), cancel.x + 1),
+    ] {
+        boxed_future!(app.handle_tui_event(
+            &mut tui,
+            &mut app_server,
+            mouse(kind, column, cancel.y),
+        ))
+        .await?;
+    }
+    assert!(app.sidebar().unwrap().close.is_none());
+    sidebar_close::request(
+        &mut app,
+        &mut tui,
+        &mut app_server,
+        side_thread_id,
+        sidebar_close::Action::CloseTab,
+    )
+    .await?;
+    side_frame(&mut app, &mut tui, even)?;
     let request = exec_approval_request(side_thread_id, "turn", "call", /*approval_id*/ None);
     let Some(ThreadInteractiveRequest::Approval(approval)) = app
         .interactive_request_for_thread_request(side_thread_id, &request)

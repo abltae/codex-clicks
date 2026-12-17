@@ -45,6 +45,8 @@ fn mouse_guide_records_actions_in_the_painted_list() {
 
     let mut props = props();
     props.mode = FooterMode::ShortcutOverlay(ShortcutView::List);
+    let paste_image = key_hint::ctrl(KeyCode::Char('v'));
+    props.key_hints.shortcut_guide.paste_image = Some(paste_image.into());
     let area = Rect::new(2, 3, 100, 26);
     let pointer = FooterPointer::default();
     super::render(&props, area, &mut Buffer::empty(area), Some(&pointer));
@@ -53,6 +55,11 @@ fn mouse_guide_records_actions_in_the_painted_list() {
         pointer
             .target_at(point)
             .is_some_and(|(action, _)| action == agents)
+    }));
+    assert!(area.positions().any(|point| {
+        pointer
+            .target_at(point)
+            .is_some_and(|(action, _)| action == FooterAction::GuideShortcut(paste_image.into()))
     }));
 }
 

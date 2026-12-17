@@ -77,6 +77,12 @@ impl App {
                 .close_buttons
                 .iter()
                 .copied()
+                .chain(
+                    self.conversation_frame
+                        .close_footer
+                        .iter()
+                        .map(|(_, area)| *area),
+                )
                 .find(|area| area.contains(point));
         }
         if self.agents_overview.workspace.is_open()
