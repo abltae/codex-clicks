@@ -676,8 +676,8 @@ impl App {
                         {
                             frame.cursor_position = Some(cursor);
                         }
-                    } else if let Some(creation) =
-                        self.sidebar().and_then(|pane| pane.creation.as_ref())
+                    } else if let Some(pane) = self.sidebar()
+                        && let Some(creation) = &pane.creation
                     {
                         use sidebar::CreationState;
                         ratatui::widgets::Clear.render(*sidebar, frame.buffer);
@@ -711,9 +711,18 @@ impl App {
                                     &self.keymap,
                                     hint_focus,
                                     body.width,
+                                    pane.choice,
                                 );
-                                if hints.width() > 0 {
-                                    text.lines.push(hints);
+                                if hints.line.width() > 0 {
+                                    let offset = ratatui::widgets::Paragraph::new(text.clone())
+                                        .wrap(ratatui::widgets::Wrap { trim: false })
+                                        .line_count(body.width);
+                                    if let Some(row) = body.rows().nth(offset) {
+                                        sidebar_targets.extend(hints.paint_targets(row).map(
+                                            |(action, area)| (SidebarTarget::Footer(action), area),
+                                        ));
+                                    }
+                                    text.lines.push(hints.line);
                                 }
                                 text
                             }

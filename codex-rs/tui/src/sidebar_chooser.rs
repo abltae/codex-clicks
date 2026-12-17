@@ -76,11 +76,17 @@ pub(crate) fn creation_failure_hints(
     keymap: &RuntimeKeymap,
     focus: HintFocus,
     width: u16,
-) -> Line<'static> {
-    let hints = [(ListAction::Accept, "retry"), (ListAction::Cancel, "back")]
-        .into_iter()
-        .filter_map(|(action, label)| Some(Hint::key(list_hint(keymap, action)?, label)));
-    focus.render_row(hints, width).line
+    choice: usize,
+) -> HintLine<ChooserAction> {
+    let hints = [
+        (ListAction::Accept, "retry", ChooserAction::Open(choice)),
+        (ListAction::Cancel, "back", ChooserAction::Back),
+    ]
+    .into_iter()
+    .filter_map(|(key, label, action)| {
+        Some(Hint::Action(list_hint(keymap, key)?, label.into(), action))
+    });
+    focus.render_row(hints, width)
 }
 
 pub(crate) fn footer(

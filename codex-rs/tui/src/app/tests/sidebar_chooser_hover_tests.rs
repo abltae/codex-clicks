@@ -50,6 +50,35 @@ async fn mouse_sidebar_chooser_down_hint_moves_the_choice() -> Result<()> {
             .await?;
     }
     assert_eq!(app.sidebar().unwrap().choice, 1);
+    app.sidebar_mut().creation = Some(sidebar::SideCreation {
+        owner: server.backend_id(),
+        state: sidebar::CreationState::Failed {
+            message: "Side chat creation failed. ".repeat(6),
+            cleanup: None,
+        },
+        message: None,
+    });
+    let frame = side_frame(&mut app, &mut tui, Size::new(160, 24))?;
+    let back = app
+        .conversation_frame
+        .sidebar_targets
+        .iter()
+        .find_map(|(target, hit)| {
+            matches!(
+                target,
+                side_focus::SidebarTarget::Footer(crate::sidebar_chooser::ChooserAction::Back)
+            )
+            .then_some(*hit)
+        })
+        .unwrap_or_else(|| panic!("missing creation failure back hint:\n{frame}"));
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), back.x),
+        (MouseEventKind::Up(MouseButton::Left), back.x + 1),
+    ] {
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(kind, column, back.y)))
+            .await?;
+    }
+    assert!(app.sidebar().unwrap().creation.is_none());
     server.shutdown().await?;
     Ok(())
 }
