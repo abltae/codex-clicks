@@ -7,9 +7,11 @@ use codex_app_server_protocol::HooksListEntry;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Constraint;
 use ratatui::layout::Layout;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Styled;
 use ratatui::style::Stylize;
@@ -17,6 +19,8 @@ use ratatui::text::Line;
 use ratatui::text::Span;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
+use std::cell::Cell;
+use std::cell::RefCell;
 use strum::IntoEnumIterator;
 
 use self::render::detail_line;
@@ -24,6 +28,8 @@ use self::render::detail_wrapped_lines;
 use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::picker_style::selection_style;
+use super::pointer_click::PlainClick;
+use super::pointer_click::PointerOutcome;
 use super::popup_consts::MAX_POPUP_ROWS;
 use super::scroll_state::ScrollState;
 use super::selection_popup_common::render_menu_surface;
@@ -49,6 +55,14 @@ enum HooksBrowserPage {
     Handlers(HookEventName),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum HooksTarget {
+    Row(usize),
+    Accept,
+    Cancel,
+    Trust,
+}
+
 pub(crate) struct HooksBrowserView {
     entry: HooksListEntry,
     page: HooksBrowserPage,
@@ -56,6 +70,10 @@ pub(crate) struct HooksBrowserView {
     complete: bool,
     app_event_tx: AppEventSender,
     keymap: ListKeymap,
+    list_area: Cell<Rect>,
+    visible_rows: Cell<usize>,
+    hits: RefCell<Vec<(HooksTarget, Rect)>>,
+    click: PlainClick<HooksTarget>,
 }
 
 impl HooksBrowserView {
@@ -91,6 +109,10 @@ impl HooksBrowserView {
             complete: false,
             app_event_tx,
             keymap,
+            list_area: Cell::default(),
+            visible_rows: Cell::default(),
+            hits: RefCell::default(),
+            click: PlainClick::default(),
         };
         if view.page_len() > 0 {
             view.state.selected_idx = Some(
@@ -529,21 +551,35 @@ impl HooksBrowserView {
             .primary_hint(ListAction::Cancel)
             .unwrap_or_else(|| key_hint::plain(KeyCode::Esc).into());
         let mut spans = Vec::new();
+        let mut segments = Vec::new();
         match self.page {
             HooksBrowserPage::Events => {
                 if self.review_needed_total_count() > 0 {
                     spans.extend(key_hint::plain(KeyCode::Char('t')).spans());
                     spans.push(" trust all · ".dim());
+                    segments.push((HooksTarget::Trust, "t trust all".into()));
                     if let Some(accept) = accept {
                         spans.extend(accept.spans());
                         spans.push(" review · ".dim());
+                        segments.push((
+                            HooksTarget::Accept,
+                            super::toggle_list_mouse::hint_segment(accept, "review"),
+                        ));
                     }
                 } else if let Some(accept) = accept {
                     spans.extend(accept.spans());
                     spans.push(" details · ".dim());
+                    segments.push((
+                        HooksTarget::Accept,
+                        super::toggle_list_mouse::hint_segment(accept, "details"),
+                    ));
                 }
                 spans.extend(cancel.spans());
                 spans.push(" close".dim());
+                segments.push((
+                    HooksTarget::Cancel,
+                    super::toggle_list_mouse::hint_segment(cancel, "close"),
+                ));
             }
             HooksBrowserPage::Handlers(event_name) => {
                 if let Some(hook) = self.selected_hook(event_name) {
@@ -552,6 +588,7 @@ impl HooksBrowserView {
                     } else if hook_needs_review(hook) {
                         spans.extend(key_hint::plain(KeyCode::Char('t')).spans());
                         spans.push(" trust · ".dim());
+                        segments.push((HooksTarget::Trust, "t trust".into()));
                     } else {
                         let mut toggle = key_hint::plain(KeyCode::Char(' ')).display_label();
                         if let Some(accept) = accept {
@@ -560,23 +597,100 @@ impl HooksBrowserView {
                         }
                         spans.extend(key_hint::key_label_spans(&toggle));
                         spans.push(" toggle · ".dim());
+                        segments.push((HooksTarget::Accept, format!("{toggle} toggle")));
                     }
                 }
                 spans.extend(cancel.spans());
                 spans.push(" back".dim());
+                segments.push((
+                    HooksTarget::Cancel,
+                    super::toggle_list_mouse::hint_segment(cancel, "back"),
+                ));
             }
         }
         let footer = Line::from(spans);
+        self.hits
+            .borrow_mut()
+            .extend(super::toggle_list_mouse::hint_segment_hits(
+                std::slice::from_ref(&footer),
+                hint_area,
+                &segments,
+            ));
         footer.dim().render(hint_area, buf);
+    }
+
+    fn accept(&mut self) {
+        match self.page {
+            HooksBrowserPage::Events => self.open_selected_event(),
+            HooksBrowserPage::Handlers(event) => self.toggle_selected_hook(event),
+        }
+    }
+
+    fn cancel(&mut self) {
+        match self.page {
+            HooksBrowserPage::Events => self.close(),
+            HooksBrowserPage::Handlers(_) => self.return_to_events(),
+        }
+    }
+
+    fn trust(&mut self) {
+        match self.page {
+            HooksBrowserPage::Events => self.trust_all_hooks(),
+            HooksBrowserPage::Handlers(event) => self.trust_selected_hook(event),
+        }
     }
 }
 
 impl BottomPaneView for HooksBrowserView {
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.hits
+            .borrow()
+            .iter()
+            .find_map(|(_, area)| area.contains(point).then_some(*area))
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(delta) = super::wheel_rows_in(event, self.list_area.get()) {
+            self.click.reset();
+            let len = self.page_len();
+            super::toggle_list_mouse::step_selection(
+                &mut self.state,
+                len,
+                self.visible_rows.get(),
+                delta.into(),
+            );
+            return true;
+        }
+        let hits = self.hits.get_mut();
+        match self.click.handle_same_target(event, |x, y| {
+            super::toggle_list_mouse::segment_at(hits, x, y)
+        }) {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(target) => {
+                match target {
+                    HooksTarget::Row(index) => {
+                        self.state.selected_idx = Some(index);
+                        if self.page == HooksBrowserPage::Events {
+                            self.accept();
+                        }
+                    }
+                    HooksTarget::Accept => self.accept(),
+                    HooksTarget::Cancel => self.cancel(),
+                    HooksTarget::Trust => self.trust(),
+                }
+                self.hits.get_mut().clear();
+                true
+            }
+        }
+    }
+
     fn keymap_contexts(&self) -> crate::keymap::KeymapContextSet {
         crate::keymap::KeymapContextSet::new(crate::keymap::KeymapContext::List)
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.click.reset();
         if let Some(action) = self.keymap.vertical_action_for(key_event) {
             let len = self.page_len();
             self.state
@@ -585,16 +699,7 @@ impl BottomPaneView for HooksBrowserView {
         }
 
         match key_event {
-            _ if self.keymap.accept.is_pressed(key_event)
-                && self.page == HooksBrowserPage::Events =>
-            {
-                self.open_selected_event()
-            }
-            _ if self.keymap.accept.is_pressed(key_event) => {
-                if let HooksBrowserPage::Handlers(event_name) = self.page {
-                    self.toggle_selected_hook(event_name);
-                }
-            }
+            _ if self.keymap.accept.is_pressed(key_event) => self.accept(),
             KeyEvent {
                 code: KeyCode::Char(' '),
                 modifiers: KeyModifiers::NONE,
@@ -608,14 +713,8 @@ impl BottomPaneView for HooksBrowserView {
                 code: KeyCode::Char('t'),
                 modifiers: KeyModifiers::NONE,
                 ..
-            } => match self.page {
-                HooksBrowserPage::Events => self.trust_all_hooks(),
-                HooksBrowserPage::Handlers(event_name) => self.trust_selected_hook(event_name),
-            },
-            _ if self.keymap.cancel.is_pressed(key_event) => match self.page {
-                HooksBrowserPage::Events => self.close(),
-                HooksBrowserPage::Handlers(_) => self.return_to_events(),
-            },
+            } => self.trust(),
+            _ if self.keymap.cancel.is_pressed(key_event) => self.cancel(),
             _ => {}
         }
     }
@@ -896,6 +995,44 @@ mod tests {
             Vec::new(),
             AppEventSender::new(tx_raw),
         )
+    }
+
+    #[test]
+    fn mouse_hooks_browser_opens_details_and_goes_back() {
+        use super::HooksBrowserPage;
+        use super::HooksTarget;
+        use crossterm::event::KeyModifiers;
+        use crossterm::event::MouseButton::Left;
+        use crossterm::event::MouseEvent;
+        use crossterm::event::MouseEventKind;
+
+        let mut view = view();
+        let click = |view: &mut HooksBrowserView, target| {
+            render_buffer(view, 112);
+            let area = view
+                .hits
+                .borrow()
+                .iter()
+                .find(|(hit, _)| *hit == target)
+                .unwrap()
+                .1;
+            assert_eq!(view.mouse_hover_area((area.x, area.y).into()), Some(area));
+            for (kind, column) in [
+                (MouseEventKind::Down(Left), area.x),
+                (MouseEventKind::Up(Left), area.x + 1),
+            ] {
+                assert!(view.handle_mouse(MouseEvent {
+                    kind,
+                    column,
+                    row: area.y,
+                    modifiers: KeyModifiers::NONE,
+                }));
+            }
+        };
+        click(&mut view, HooksTarget::Row(0));
+        assert!(matches!(view.page, HooksBrowserPage::Handlers(_)));
+        click(&mut view, HooksTarget::Cancel);
+        assert_eq!(view.page, HooksBrowserPage::Events);
     }
 
     #[test]

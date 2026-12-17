@@ -56,9 +56,10 @@ fn render_line_rows(
     buf: &mut Buffer,
     rows: Vec<Line<'static>>,
     mut state: ScrollState,
-) {
+) -> (usize, Vec<(HooksTarget, Rect)>) {
     let body = area.inset(Insets::vh(u16::from(area.height >= 3), /*h*/ 0));
     let visible = usize::from(body.height);
+    let mut hits = Vec::new();
     state.ensure_visible(rows.len(), visible.max(/*other*/ 1));
     for (offset, line) in rows.iter().skip(state.scroll_top).take(visible).enumerate() {
         let row_area = Rect::new(
@@ -70,6 +71,7 @@ fn render_line_rows(
         Paragraph::new(line.clone())
             .style(line.style)
             .render(row_area, buf);
+        hits.push((HooksTarget::Row(state.scroll_top + offset), row_area));
     }
     picker_style::render_scroll_indicators(
         area,
@@ -80,6 +82,16 @@ fn render_line_rows(
             ..Default::default()
         },
     );
+    (visible, hits)
+}
+
+impl HooksBrowserView {
+    fn render_list(&self, area: Rect, buf: &mut Buffer, rows: Vec<Line<'static>>) {
+        let (visible, hits) = render_line_rows(area, buf, rows, self.state);
+        self.list_area.set(area);
+        self.visible_rows.set(visible);
+        self.hits.borrow_mut().extend(hits);
+    }
 }
 
 impl Renderable for HooksBrowserView {
@@ -112,6 +124,8 @@ impl Renderable for HooksBrowserView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.hits.borrow_mut().clear();
+        self.list_area.set(Rect::default());
         if area.is_empty() {
             return;
         }
@@ -138,7 +152,7 @@ impl Renderable for HooksBrowserView {
         header.render(header_area, buf);
         let body = Rect::new(area.x, body.y, area.width, body.height);
         match self.page {
-            HooksBrowserPage::Events => render_line_rows(body, buf, rows, self.state),
+            HooksBrowserPage::Events => self.render_list(body, buf, rows),
             HooksBrowserPage::Handlers(event) => {
                 if rows.is_empty() {
                     Paragraph::new("  No hooks installed for this event.")
@@ -152,7 +166,7 @@ impl Renderable for HooksBrowserView {
                     let [list, details] =
                         Layout::vertical([Constraint::Length(list_height), Constraint::Fill(1)])
                             .areas(body);
-                    render_line_rows(list, buf, rows, self.state);
+                    self.render_list(list, buf, rows);
                     crate::terminal_hyperlinks::HyperlinkParagraph::new(
                         &self.detail_lines(event, usize::from(content.width)),
                         ratatui::style::Style::default(),
