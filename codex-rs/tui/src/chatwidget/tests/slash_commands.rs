@@ -1,7 +1,10 @@
 use super::helpers::drain_insert_history_transcript;
 use super::*;
 use crate::bottom_pane::slash_commands::ServiceTierCommand;
+use crate::render::renderable::Renderable;
 use pretty_assertions::assert_eq;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use serial_test::serial;
 
 fn force_pet_image_support(chat: &mut ChatWidget) {
@@ -1926,6 +1929,52 @@ async fn status_copies_the_open_report_from_any_tab() {
         assert_matches!(rx.try_recv(), Ok(AppEvent::CopySelection { text, .. }) if text == whole_status);
     }
     assert_matches!(op_rx.try_recv(), Err(TryRecvError::Empty));
+}
+
+#[tokio::test]
+async fn mouse_status_tabs_and_footer_reuse_report_actions() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+
+    let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
+    chat.local_settings.tui.mouse_clicks = true;
+    chat.dispatch_command(SlashCommand::Status);
+    let click = |chat: &mut ChatWidget, label: &str| {
+        let area = Rect::new(0, 0, 100, chat.desired_height(100));
+        let mut buf = Buffer::empty(area);
+        chat.render(area, &mut buf);
+        let (column, row) = (0..area.height)
+            .flat_map(|row| (0..area.width).map(move |column| (column, row)))
+            .find(|&(column, row)| {
+                (column..area.width)
+                    .map(|col| buf[(col, row)].symbol())
+                    .collect::<String>()
+                    .starts_with(label)
+            })
+            .unwrap_or_else(|| panic!("missing {label:?}"));
+        assert!(
+            chat.mouse_hover_area((column, row).into()).is_some(),
+            "{label:?} at ({column}, {row}) has no hit"
+        );
+        for kind in [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ] {
+            assert!(chat.handle_view_mouse(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE
+            }));
+        }
+    };
+    click(&mut chat, "Configuration");
+    assert!(render_bottom_popup(&chat, 100).contains("Directory"));
+    click(&mut chat, "copy all");
+    assert_matches!(rx.try_recv(), Ok(AppEvent::CopySelection { label, .. }) if label == "Whole status");
+    click(&mut chat, "close");
+    assert!(!chat.has_active_view());
 }
 
 #[tokio::test]

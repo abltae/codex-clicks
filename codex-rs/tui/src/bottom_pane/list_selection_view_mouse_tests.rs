@@ -172,15 +172,43 @@ fn click_on_disabled_row_is_ignored() {
 }
 
 #[test]
-fn dragging_off_the_row_cancels_the_click() {
+fn mouse_click_accepts_after_moving_within_the_row() {
     let (mut view, mut rx) = view(vec![item("Alpha"), item("Beta")]);
     let beta = cell_of(&render(&view), "Beta");
+    let adjacent = (beta.0 + 1, beta.1);
 
     assert!(view.handle_mouse(press(beta)));
-    view.handle_mouse(mouse(
-        MouseEventKind::Drag(MouseButton::Left),
-        (beta.0 + 1, beta.1),
-    ));
+    render(&view);
+    assert!(view.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), adjacent)));
+    assert!(view.handle_mouse(release(adjacent)));
+    assert_eq!(models(&mut rx), vec!["Beta".to_string()]);
+}
+
+#[test]
+fn mouse_click_does_not_accept_a_row_that_moved_away() {
+    let (mut view, mut rx) = view(vec![item("Alpha"), item("Beta")]);
+    let beta = cell_of(&render(&view), "Beta");
+    assert!(view.handle_mouse(press(beta)));
+
+    let moved = Rect {
+        y: AREA.y + 1,
+        ..AREA
+    };
+    view.render(moved, &mut Buffer::empty(moved));
+    assert!(view.handle_mouse(release(beta)));
+    assert!(models(&mut rx).is_empty());
+    assert!(!view.is_complete());
+}
+
+#[test]
+fn dragging_off_the_row_cancels_the_click() {
+    let (mut view, mut rx) = view(vec![item("Alpha"), item("Beta")]);
+    let buf = render(&view);
+    let beta = cell_of(&buf, "Beta");
+    let alpha = cell_of(&buf, "Alpha");
+
+    assert!(view.handle_mouse(press(beta)));
+    view.handle_mouse(mouse(MouseEventKind::Drag(MouseButton::Left), alpha));
     view.handle_mouse(release(beta));
     assert_eq!(
         view.selected_actual_idx(),

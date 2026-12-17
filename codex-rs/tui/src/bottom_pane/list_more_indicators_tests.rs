@@ -56,7 +56,7 @@ fn render(
     display: RowsDisplay,
 ) -> (Buffer, RenderedRows) {
     let mut buf = Buffer::empty(areas.union());
-    let rendered = render_rows_with_indicators(
+    let (rendered, _) = render_rows_with_indicators(
         areas,
         &mut buf,
         rows,

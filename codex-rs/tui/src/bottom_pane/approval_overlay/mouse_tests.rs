@@ -8,7 +8,7 @@ use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 use pretty_assertions::assert_eq;
 
-fn click(view: &mut ApprovalOverlay, area: Rect, text: &str) -> bool {
+fn click(view: &mut ApprovalOverlay, area: Rect, text: &str, jitter: u16) -> bool {
     let mut buf = Buffer::empty(area);
     view.render(area, &mut buf);
     let (column, row) = (area.top()..area.bottom())
@@ -20,19 +20,38 @@ fn click(view: &mut ApprovalOverlay, area: Rect, text: &str) -> bool {
                 .starts_with(text)
         })
         .unwrap_or_else(|| panic!("{text:?} not rendered"));
-    let event = |kind| MouseEvent {
+    let event = |kind, column| MouseEvent {
         kind,
         column,
         row,
         modifiers: KeyModifiers::NONE,
     };
-    let pressed = view.handle_mouse(event(MouseEventKind::Down(MouseButton::Left)));
+    let pressed = view.handle_mouse(event(MouseEventKind::Down(MouseButton::Left), column));
     view.render(area, &mut buf);
-    pressed && view.handle_mouse(event(MouseEventKind::Up(MouseButton::Left)))
+    if jitter > 0 {
+        assert!(view.handle_mouse(event(
+            MouseEventKind::Drag(MouseButton::Left),
+            column + jitter
+        )));
+    }
+    pressed
+        && view.handle_mouse(event(
+            MouseEventKind::Up(MouseButton::Left),
+            column + jitter,
+        ))
 }
 
 #[test]
-fn clicking_an_option_submits_its_decision() {
+fn mouse_clicking_an_option_submits_its_decision() {
+    assert_decline_click(/*jitter*/ 0);
+}
+
+#[test]
+fn mouse_approval_click_tolerates_a_drag_within_the_option() {
+    assert_decline_click(/*jitter*/ 1);
+}
+
+fn assert_decline_click(jitter: u16) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let keymap = RuntimeKeymap::defaults();
     let mut view = ApprovalOverlay::new(
@@ -65,7 +84,7 @@ fn clicking_an_option_submits_its_decision() {
     );
 
     // The second option declines; clicking it must not approve the command.
-    assert!(click(&mut view, area, "No, and tell Codex"));
+    assert!(click(&mut view, area, "No, and tell Codex", jitter));
     assert!(view.is_complete());
     let decision = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|event| match event {
         AppEvent::SubmitThreadOp {

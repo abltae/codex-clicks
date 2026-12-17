@@ -2,8 +2,7 @@
 //!
 //! Views keep their own key handling; these helpers only translate pointer events into the
 //! same state transitions the keys already drive:
-//! - a plain left click (press + release on one cell and target, no modifiers) resolves to a
-//!   target via [`ClickTracker`],
+//! - a plain left click (no modifiers) resolves to a target via [`PlainClick`],
 //! - a wheel tick over the list moves the highlight by one row without wrapping,
 //! - footer key hints such as `enter save` can be hit-tested so clicking them acts like the key.
 
@@ -121,6 +120,23 @@ impl<A: Copy + PartialEq> ListPointer<A> {
         event: MouseEvent,
         targets: impl FnOnce(Rect, Rect) -> (Vec<RowHit>, Vec<(A, Rect)>),
     ) -> ListPointerAction<A> {
+        self.handle_click(event, /*same_cell*/ true, targets)
+    }
+
+    pub(crate) fn handle_same_target(
+        &mut self,
+        event: MouseEvent,
+        targets: impl FnOnce(Rect, Rect) -> (Vec<RowHit>, Vec<(A, Rect)>),
+    ) -> ListPointerAction<A> {
+        self.handle_click(event, /*same_cell*/ false, targets)
+    }
+
+    fn handle_click(
+        &mut self,
+        event: MouseEvent,
+        same_cell: bool,
+        targets: impl FnOnce(Rect, Rect) -> (Vec<RowHit>, Vec<(A, Rect)>),
+    ) -> ListPointerAction<A> {
         let wheel_area = self
             .wheel_area
             .get()
@@ -133,11 +149,16 @@ impl<A: Copy + PartialEq> ListPointer<A> {
             return ListPointerAction::Ignored;
         }
         let (rows, hints) = targets(self.list_area.get(), self.hint_area.get());
-        let outcome = self.click.handle(event, |column, row| {
+        let target_at = |column, row| {
             row_at(&rows, column, row)
                 .map(ListTarget::Row)
                 .or_else(|| segment_at(&hints, column, row).map(ListTarget::Hint))
-        });
+        };
+        let outcome = if same_cell {
+            self.click.handle(event, target_at)
+        } else {
+            self.click.handle_same_target(event, target_at)
+        };
         match outcome {
             PointerOutcome::Consumed => ListPointerAction::Pressed,
             PointerOutcome::Clicked(target) => ListPointerAction::Click(target),

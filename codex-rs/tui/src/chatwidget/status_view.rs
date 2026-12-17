@@ -9,11 +9,15 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::RenderedRows;
+use crate::bottom_pane::TabBarHits;
 use crate::bottom_pane::menu_surface_padding_height;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::bottom_pane::popup_content_width;
 use crate::bottom_pane::render_filled_tab_bar;
 use crate::bottom_pane::render_menu_surface;
 use crate::bottom_pane::render_scroll_indicators;
+use crate::bottom_pane::wheel_rows_in;
 use crate::clipboard_copy::CopyFormat;
 use crate::key_hint;
 use crate::keymap::KeymapContext;
@@ -31,8 +35,10 @@ use crate::version::CODEX_CLI_VERSION;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
+use crossterm::event::MouseEvent;
 use navigation::Viewport;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -68,6 +74,10 @@ pub(super) struct StatusView {
     width: Cell<u16>,
     viewport: RefCell<Viewport>,
     done: bool,
+    tab_hits: TabBarHits,
+    body: Cell<Rect>,
+    footer_hits: RefCell<Vec<(key_hint::KeyBinding, Rect)>>,
+    footer_click: PlainClick<key_hint::KeyBinding>,
 }
 
 impl StatusView {
@@ -83,6 +93,10 @@ impl StatusView {
             width: Cell::new(u16::MAX),
             viewport: RefCell::default(),
             done: false,
+            tab_hits: TabBarHits::default(),
+            body: Cell::default(),
+            footer_hits: RefCell::default(),
+            footer_click: PlainClick::default(),
         }
     }
 
@@ -111,7 +125,12 @@ impl StatusView {
         });
     }
 
-    fn hints(&self, width: u16, selected: bool) -> HyperlinkLine {
+    fn hints(&self, area: Rect, selected: bool) -> HyperlinkLine {
+        let width = area.width;
+        let binding = |action| match self.keys.primary_hint(action) {
+            Some(key_hint::ShortcutHint::Single(key)) => Some(key),
+            _ => None,
+        };
         let key = |action| {
             self.keys
                 .primary_hint(action)
@@ -137,13 +156,15 @@ impl StatusView {
         let close = key(ListAction::Cancel);
         let render = |compact, separator: &'static str, usage_label: &'static str| {
             let mut line = HyperlinkLine::default();
-            let mut hint = |key: &str, label: &'static str, url: Option<&str>| {
+            let mut hits = Vec::new();
+            let mut hint = |key: &str, label: &'static str, url: Option<&str>, action| {
                 if key.is_empty() && label.is_empty() {
                     return;
                 }
                 if !line.line.spans.is_empty() {
                     line.line.push_span(separator.dim());
                 }
+                let start = line.width();
                 for span in key_hint::key_label_spans(key) {
                     line.push_span(span, url);
                 }
@@ -151,6 +172,15 @@ impl StatusView {
                     line.push_span(" ".dim(), url);
                 }
                 line.push_span(label.dim(), url);
+                let end = line.width();
+                if let Some(action) = action
+                    && end <= usize::from(width)
+                {
+                    hits.push((
+                        action,
+                        Rect::new(area.x + start as u16, area.y, (end - start) as u16, 1),
+                    ));
+                }
             };
             if !tabs.is_empty() {
                 let label = if compact && tabs == "←/→" {
@@ -158,28 +188,48 @@ impl StatusView {
                 } else {
                     &tabs
                 };
-                hint(label, if compact { "" } else { "tabs" }, None);
+                hint(label, if compact { "" } else { "tabs" }, None, None);
             }
             if !select.is_empty() {
-                hint(&select, if compact { "" } else { "select" }, None);
+                hint(&select, if compact { "" } else { "select" }, None, None);
             }
             if let Some(key) = &copy {
-                hint(key, if usage_label.is_empty() { "" } else { "copy" }, None);
+                hint(
+                    key,
+                    if usage_label.is_empty() { "" } else { "copy" },
+                    None,
+                    binding(ListAction::Accept),
+                );
             }
             if let Some(key) = &copy_all {
-                hint(key, if compact { "all" } else { "copy all" }, None);
+                hint(
+                    key,
+                    if compact { "all" } else { "copy all" },
+                    None,
+                    self.copy_all_key(),
+                );
             }
             if let Some(url) = self.report.usage_url() {
                 if self.shortcut('u').is_some() {
-                    hint("u", usage_label, Some(url));
+                    hint("u", usage_label, Some(url), None);
                 } else {
-                    hint("", if compact { "usage" } else { usage_label }, Some(url));
+                    hint(
+                        "",
+                        if compact { "usage" } else { usage_label },
+                        Some(url),
+                        None,
+                    );
                 }
             }
             if let Some(key) = &close {
-                hint(key, if compact { "" } else { "close" }, None);
+                hint(
+                    key,
+                    if compact { "" } else { "close" },
+                    None,
+                    binding(ListAction::Cancel),
+                );
             }
-            line
+            (line, hits)
         };
         for (compact, separator, usage_label) in [
             (false, " · ", "usage settings"),
@@ -188,12 +238,15 @@ impl StatusView {
             (true, "  ", "usage"),
             (true, " ", "usage"),
         ] {
-            let line = render(compact, separator, usage_label);
+            let (line, hits) = render(compact, separator, usage_label);
             if line.width() <= usize::from(width) {
+                *self.footer_hits.borrow_mut() = hits;
                 return line;
             }
         }
-        render(/*compact*/ true, " ", "")
+        let (line, hits) = render(/*compact*/ true, " ", "");
+        *self.footer_hits.borrow_mut() = hits;
+        line
     }
 
     fn render_header(&self, area: Rect, buf: &mut Buffer) {
@@ -219,7 +272,7 @@ impl StatusView {
             title.render(row, buf);
         }
         if area.height > 1 {
-            render_filled_tab_bar(
+            self.tab_hits.record(render_filled_tab_bar(
                 &StatusReport::TAB_TITLES,
                 self.tab,
                 Rect {
@@ -227,7 +280,14 @@ impl StatusView {
                     ..row
                 },
                 buf,
-            );
+            ));
+        }
+    }
+
+    fn select_tab(&mut self, tab: usize) {
+        if self.tab != tab {
+            self.tab = tab;
+            self.viewport.get_mut().reset();
         }
     }
 }
@@ -254,15 +314,14 @@ impl BottomPaneView for StatusView {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.footer_click.reset();
         let count = StatusReport::TAB_TITLES.len();
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
-                self.tab = (self.tab + count - 1) % count;
-                self.viewport.get_mut().reset();
+                self.select_tab((self.tab + count - 1) % count);
             }
             Some(ListAction::MoveRight) => {
-                self.tab = (self.tab + 1) % count;
-                self.viewport.get_mut().reset();
+                self.select_tab((self.tab + 1) % count);
             }
             Some(ListAction::Cancel) => self.done = true,
             Some(ListAction::Accept) => {
@@ -298,6 +357,47 @@ impl BottomPaneView for StatusView {
         }
     }
 
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.tab_hits.hover_area(point).or_else(|| {
+            self.footer_hits
+                .borrow()
+                .iter()
+                .find_map(|(_, area)| area.contains(point).then_some(*area))
+        })
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(rows) = wheel_rows_in(event, self.body.get()) {
+            let tab = &self.tab_reports(self.width.get())[self.tab];
+            self.viewport.get_mut().scroll(tab, rows.into());
+            self.footer_click.reset();
+            return true;
+        }
+        match self.tab_hits.handle_mouse(event) {
+            PointerOutcome::Clicked(tab) => {
+                self.select_tab(tab);
+                return true;
+            }
+            PointerOutcome::Consumed => return true,
+            PointerOutcome::Ignored => {}
+        }
+        let hits = &self.footer_hits;
+        match self.footer_click.handle(event, |column, row| {
+            let point = Position::new(column, row);
+            hits.borrow()
+                .iter()
+                .find_map(|(key, area)| area.contains(point).then_some(*key))
+        }) {
+            PointerOutcome::Clicked(binding) => {
+                let (code, modifiers) = binding.parts();
+                self.handle_key_event(KeyEvent::new(code, modifiers));
+                true
+            }
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Ignored => false,
+        }
+    }
+
     fn prefer_esc_to_handle_key_event(&self) -> bool {
         true
     }
@@ -319,6 +419,9 @@ impl Renderable for StatusView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.tab_hits.record(Vec::new());
+        self.footer_hits.borrow_mut().clear();
+        self.body.set(Rect::default());
         if area.is_empty() {
             return;
         }
@@ -348,6 +451,8 @@ impl Renderable for StatusView {
         let show_footer = inner.height >= 2;
         let body_y = inner.y + header_height;
         let height = inner.height - header_height - u16::from(show_footer);
+        self.body
+            .set(Rect::new(inner.x, body_y, inner.width, height));
         let mut viewport = self.viewport.borrow_mut();
         viewport.height = usize::from(height);
         let selected = viewport.reconcile(tab).map(|index| &tab.fields[index].0);
@@ -385,7 +490,7 @@ impl Renderable for StatusView {
         }
         if show_footer {
             let footer = Rect::new(inner.x, inner.bottom() - 1, inner.width, 1);
-            let hints = self.hints(inner.width, selected.is_some());
+            let hints = self.hints(footer, selected.is_some());
             Widget::render(&hints.line, footer, buf);
             mark_buffer_hyperlinks(buf, footer, &[hints], /*scroll_rows*/ 0);
         }

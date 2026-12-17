@@ -129,7 +129,7 @@ pub(crate) fn render_rows_with_indicators(
     max_results: usize,
     empty_message: &str,
     options: IndicatorOptions,
-) -> RenderedRows {
+) -> (RenderedRows, Vec<RowHit>) {
     let (rendered, row_hits) = render_with_row_hits(
         areas.rows,
         buf,
@@ -143,7 +143,7 @@ pub(crate) fn render_rows_with_indicators(
         let accent = crate::style::accent_color_on(Some(buf[(area.x, area.y)].bg));
         Line::from(text).fg(accent).dim().render(area, buf);
     }
-    rendered
+    (rendered, row_hits)
 }
 
 /// Rectangles of the indicators `render_rows_with_indicators` paints for the same inputs.

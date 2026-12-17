@@ -137,6 +137,22 @@ fn click_visible_notes_input_focuses_it() {
 }
 
 #[test]
+fn mouse_click_option_tolerates_motion_within_the_option() {
+    let (mut overlay, mut rx) = overlay(vec![question("q1", /*is_other*/ false)]);
+    let buf = render(&overlay);
+    let option = find(&buf, "Option 2");
+    let adjacent = (option.0 + 1, option.1);
+
+    assert!(overlay.handle_mouse(down(option)));
+    assert!(overlay.handle_mouse(drag(adjacent)));
+    assert!(overlay.handle_mouse(up(adjacent)));
+    assert_eq!(
+        submitted_answer(&mut rx, "q1"),
+        vec!["Option 2".to_string()]
+    );
+}
+
+#[test]
 fn drag_off_option_cancels_click() {
     let (mut overlay, mut rx) = overlay(vec![question("q1", /*is_other*/ false)]);
     let buf = render(&overlay);

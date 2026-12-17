@@ -45,6 +45,23 @@ impl<T: Copy + PartialEq> PlainClick<T> {
         event: MouseEvent,
         target_at: impl Fn(u16, u16) -> Option<T>,
     ) -> PointerOutcome<T> {
+        self.handle_with(event, target_at, ClickTracker::handle)
+    }
+
+    pub(crate) fn handle_same_target(
+        &mut self,
+        event: MouseEvent,
+        target_at: impl Fn(u16, u16) -> Option<T>,
+    ) -> PointerOutcome<T> {
+        self.handle_with(event, target_at, ClickTracker::handle_same_target)
+    }
+
+    fn handle_with<F: Fn(u16, u16) -> Option<T>>(
+        &mut self,
+        event: MouseEvent,
+        target_at: F,
+        track: impl FnOnce(&mut ClickTracker<T>, MouseEvent, F) -> ClickOutcome<T>,
+    ) -> PointerOutcome<T> {
         if !event.modifiers.is_empty() {
             self.reset();
             return PointerOutcome::Ignored;
@@ -52,7 +69,7 @@ impl<T: Copy + PartialEq> PlainClick<T> {
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.pending = matches!(
-                    self.tracker.handle(event, target_at),
+                    track(&mut self.tracker, event, target_at),
                     ClickOutcome::Pressed(_)
                 );
                 if self.pending {
@@ -63,7 +80,7 @@ impl<T: Copy + PartialEq> PlainClick<T> {
             }
             MouseEventKind::Drag(MouseButton::Left) | MouseEventKind::Up(MouseButton::Left) => {
                 let pending = self.pending;
-                let outcome = self.tracker.handle(event, target_at);
+                let outcome = track(&mut self.tracker, event, target_at);
                 if matches!(event.kind, MouseEventKind::Up(_)) {
                     self.pending = false;
                 }

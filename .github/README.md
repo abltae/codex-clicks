@@ -5,6 +5,7 @@ My fork of the [OpenAI Codex CLI](https://github.com/openai/codex) adds mouse cl
 - Click slash commands and file, mention, and skill suggestions in the composer.
 - Pick models and reasoning effort, answer approvals, switch settings tabs, and toggle or submit options.
 - Click displayed select and back shortcuts in supported pickers. In standalone pagers (for example, `/diff` with the conversation workspace disabled), use the wheel to scroll or click the displayed navigation and close shortcuts.
+- Click `/status` tabs and its copy or close shortcuts; use the wheel to scroll the report.
 - Scroll with the wheel, drag the scrollbar thumb, or click the track, arrows, and `↑/↓ N more` rows.
 - Expand or collapse tool results in the transcript, and click a previous session in `/resume` or `/fork`.
 

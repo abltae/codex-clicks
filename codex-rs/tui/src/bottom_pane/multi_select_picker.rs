@@ -745,7 +745,7 @@ impl Renderable for MultiSelectPicker {
 
         if list_area.height > 0 {
             let areas = IndicatorAreas::with_spacer_edges(list_area);
-            let rendered = render_rows_with_indicators(
+            let (rendered, _) = render_rows_with_indicators(
                 areas,
                 buf,
                 &rows.rows,

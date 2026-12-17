@@ -61,7 +61,8 @@ impl RequestUserInputOverlay {
             return false;
         }
         let mut pointer = std::mem::take(&mut self.pointer);
-        let action = pointer.handle(event, |list, notes| self.pointer_hits(list, notes));
+        let action =
+            pointer.handle_same_target(event, |list, notes| self.pointer_hits(list, notes));
         self.pointer = pointer;
         match action {
             ListPointerAction::Wheel(delta) => {

@@ -85,4 +85,15 @@ impl Viewport {
             }
         }
     }
+
+    pub(super) fn scroll(&mut self, tab: &StatusTab, rows: isize) {
+        let selected = self.reconcile(tab);
+        self.offset = self
+            .offset
+            .saturating_add_signed(rows)
+            .min(tab.lines.len().saturating_sub(self.height));
+        if selected.is_some_and(|idx| !self.intersects(&tab.fields[idx].0)) {
+            self.selected = None;
+        }
+    }
 }

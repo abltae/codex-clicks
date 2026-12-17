@@ -2,8 +2,8 @@
 //!
 //! Lists rendered through `selection_popup_common` can report the screen rectangle of every
 //! painted row (`row_hits*`). Views remember the area they rendered into, then map pointer
-//! events back to row indices here. A click is a left press and release on the same cell
-//! and the same target, so dragging off a row cancels it.
+//! events back to row indices here. A click requires a left press and release on the same
+//! target; controls can also require both events on the same cell.
 
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
@@ -32,7 +32,7 @@ pub(crate) fn row_at(hits: &[RowHit], column: u16, row: u16) -> Option<usize> {
 pub(crate) enum ClickOutcome<T> {
     /// Left button pressed on a target; views may highlight it.
     Pressed(T),
-    /// Left press and release on the same cell and target.
+    /// Completed left press and release on the same target.
     Clicked(T),
     /// Anything else (press elsewhere, drag, release elsewhere, other buttons).
     None,
@@ -57,6 +57,27 @@ impl<T: Copy + PartialEq> ClickTracker<T> {
         event: MouseEvent,
         target_at: impl Fn(u16, u16) -> Option<T>,
     ) -> ClickOutcome<T> {
+        self.handle_click(event, /*same_cell*/ true, target_at)
+    }
+
+    pub(crate) fn handle_same_target(
+        &mut self,
+        event: MouseEvent,
+        target_at: impl Fn(u16, u16) -> Option<T>,
+    ) -> ClickOutcome<T> {
+        self.handle_click(event, /*same_cell*/ false, target_at)
+    }
+
+    fn handle_click(
+        &mut self,
+        event: MouseEvent,
+        same_cell: bool,
+        target_at: impl Fn(u16, u16) -> Option<T>,
+    ) -> ClickOutcome<T> {
+        let at_press = |column, row, target| {
+            (!same_cell || (column, row) == (event.column, event.row))
+                && target_at(event.column, event.row) == Some(target)
+        };
         match event.kind {
             MouseEventKind::Down(MouseButton::Left) => {
                 self.pressed = target_at(event.column, event.row)
@@ -67,19 +88,19 @@ impl<T: Copy + PartialEq> ClickTracker<T> {
                 }
             }
             MouseEventKind::Drag(MouseButton::Left) => {
-                if self
-                    .pressed
-                    .is_some_and(|(column, row, _)| (column, row) != (event.column, event.row))
-                {
+                if self.pressed.is_some_and(|(column, row, target)| {
+                    if same_cell {
+                        (column, row) != (event.column, event.row)
+                    } else {
+                        !at_press(column, row, target)
+                    }
+                }) {
                     self.pressed = None;
                 }
                 ClickOutcome::None
             }
             MouseEventKind::Up(MouseButton::Left) => match self.pressed.take() {
-                Some((column, row, target))
-                    if (column, row) == (event.column, event.row)
-                        && target_at(event.column, event.row) == Some(target) =>
-                {
+                Some((column, row, target)) if at_press(column, row, target) => {
                     ClickOutcome::Clicked(target)
                 }
                 _ => ClickOutcome::None,

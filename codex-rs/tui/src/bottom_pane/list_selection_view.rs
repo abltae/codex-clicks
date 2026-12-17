@@ -703,6 +703,8 @@ impl ListSelectionView {
     }
 
     fn apply_filter(&mut self) {
+        self.mouse.reset_row_click();
+        self.mouse.record_rows(Rect::default(), Vec::new());
         if let Some(editor) = &mut self.search_editor
             && editor.text() != self.search_query
         {
@@ -1441,6 +1443,7 @@ impl BottomPaneView for ListSelectionView {
         key_event: KeyEvent,
         activation_key: Option<KeyBinding>,
     ) {
+        self.mouse.reset_row_click();
         let key = activation_key.unwrap_or_else(|| KeyBinding::from_event(key_event));
         // An active search reserves printable keys for the query. On-demand search leaves the
         // configured list bindings untouched until its shortcut is pressed.
@@ -1810,7 +1813,7 @@ impl Renderable for ListSelectionView {
         self.rendered_item_count.set(/*val*/ 0);
         self.more_indicator_areas.set(/*val*/ None);
         self.search_cursor.set(/*val*/ None);
-        self.mouse.record_rows(/*rendered*/ None);
+        self.mouse.record_rows(Rect::default(), Vec::new());
         self.mouse.clear_footer();
         self.scrollbar.forget_geometry();
         if area.height == 0 || area.width == 0 {
@@ -2011,7 +2014,7 @@ impl Renderable for ListSelectionView {
                     ..render_area
                 },
             };
-            let rendered_rows = render_rows_with_indicators(
+            let (rendered_rows, row_hits) = render_rows_with_indicators(
                 indicator_areas,
                 buf,
                 &rows,
@@ -2021,11 +2024,7 @@ impl Renderable for ListSelectionView {
                 self.more_indicator_options(column_width),
             );
             self.rendered_item_count.set(rendered_rows.items);
-            self.mouse.record_rows(Some(mouse::RenderedRows {
-                area: render_area,
-                display: self.row_display,
-                column_width,
-            }));
+            self.mouse.record_rows(render_area, row_hits);
             let (start, items) = (rendered_rows.start_idx, rendered_rows.items);
             self.scrollbar
                 .render(render_area, rows.len(), start, items, buf);
