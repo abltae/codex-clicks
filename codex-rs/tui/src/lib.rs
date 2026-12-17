@@ -2036,6 +2036,7 @@ async fn run_ratatui_app(
                 resumed_thread: resumed_thread.as_ref(),
                 cancel: Some(onboarding::TrustCancelAction::StartupOverview),
             },
+            local_settings.tui.mouse_clicks,
             Some(&mut startup_draft),
         )
         .await;

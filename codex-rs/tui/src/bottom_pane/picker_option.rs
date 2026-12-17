@@ -47,6 +47,24 @@ pub(crate) fn picker_option_row(
             selected_idx: if is_selected { Some(0) } else { None },
             ..Default::default()
         },
+        pointer: None,
+    })
+}
+
+pub(crate) fn clickable_picker_option_row(
+    index: usize,
+    label: String,
+    is_selected: bool,
+    pointer: &PickerOptionPointer,
+    binding: KeyBinding,
+) -> Box<dyn Renderable + '_> {
+    Box::new(PickerOptionRow {
+        rows: [numbered_row(index, label.into(), is_selected)],
+        state: ScrollState {
+            selected_idx: is_selected.then_some(0),
+            ..Default::default()
+        },
+        pointer: Some((pointer, binding)),
     })
 }
 
@@ -95,6 +113,19 @@ pub(crate) struct PickerOptionPointer {
 }
 
 impl PickerOptionPointer {
+    pub(crate) fn record_key_area(&self, area: Rect, binding: KeyBinding, buf: &mut Buffer) {
+        if !area.is_empty() {
+            self.hints.borrow_mut().push((binding, area));
+            if self.position.is_some_and(|point| area.contains(point)) {
+                buf.set_style(area, crate::style::control_hover_style());
+            }
+        }
+    }
+
+    pub(crate) fn set_wheel_area(&self, area: Rect) {
+        self.area.set(area);
+    }
+
     pub(crate) fn reset(&mut self) {
         self.position = None;
         self.click.reset();
@@ -267,14 +298,20 @@ fn numbered_row(index: usize, label: Line<'static>, is_selected: bool) -> Generi
     }
 }
 
-struct PickerOptionRow {
+struct PickerOptionRow<'a> {
     rows: [GenericDisplayRow; 1],
     state: ScrollState,
+    pointer: Option<(&'a PickerOptionPointer, KeyBinding)>,
 }
 
-impl Renderable for PickerOptionRow {
+impl Renderable for PickerOptionRow<'_> {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         render_rows(area, buf, &self.rows, &self.state, self.rows.len(), "");
+        if let Some((pointer, binding)) = self.pointer {
+            for hit in picker_rows::row_hits(area, &self.rows, &self.state, self.rows.len()) {
+                pointer.record_key_area(hit.area, binding, buf);
+            }
+        }
     }
 
     fn desired_height(&self, width: u16) -> u16 {

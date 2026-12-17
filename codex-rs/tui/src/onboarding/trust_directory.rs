@@ -13,6 +13,9 @@ use ratatui::widgets::Paragraph;
 use ratatui::widgets::WidgetRef;
 use ratatui::widgets::Wrap;
 
+use crate::bottom_pane::PickerOptionPointer;
+use crate::bottom_pane::PickerPromptHints;
+use crate::bottom_pane::clickable_picker_option_row;
 use crate::bottom_pane::picker_option_row;
 use crate::bottom_pane::render_menu_surface;
 use crate::key_hint::KeyBindingListExt;
@@ -56,6 +59,21 @@ pub enum TrustDirectorySelection {
 
 impl WidgetRef for &TrustDirectoryWidget {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.render_with_pointer(area, buf, None);
+    }
+}
+
+impl TrustDirectoryWidget {
+    pub(super) fn render_with_pointer(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        pointer: Option<&PickerOptionPointer>,
+    ) {
+        let fallback = PickerOptionPointer::default();
+        if let Some(pointer) = pointer {
+            pointer.set_wheel_area(area);
+        }
         // Measure the mandatory content before giving any rows to variable-length paths.
         let mut children = vec![(
             0,
@@ -102,10 +120,22 @@ impl WidgetRef for &TrustDirectoryWidget {
         ];
 
         for (idx, (text, selection)) in options.iter().enumerate() {
-            children.push((
-                0,
-                picker_option_row(idx, text.to_string(), self.highlighted == *selection).into(),
-            ));
+            let selected = self.highlighted == *selection;
+            let row = match pointer {
+                Some(pointer) => clickable_picker_option_row(
+                    idx,
+                    text.to_string(),
+                    selected,
+                    pointer,
+                    if idx == 0 {
+                        keys::SELECT_FIRST[0]
+                    } else {
+                        keys::SELECT_SECOND[0]
+                    },
+                ),
+                None => picker_option_row(idx, text.to_string(), selected),
+            };
+            children.push((0, row.into()));
         }
 
         children.push((1, RenderableItem::Borrowed(&"")));
@@ -121,34 +151,38 @@ impl WidgetRef for &TrustDirectoryWidget {
             children.push((1, RenderableItem::Borrowed(&"")));
         }
 
-        let mut hints = Line::from(vec![
-            keys::CONFIRM[0].into(),
-            if self.show_windows_create_sandbox_hint && !self.restricted {
-                " continue and create sandbox".dim()
-            } else {
-                " continue".dim()
-            },
-            " · ".dim(),
-            keys::CANCEL[0].into(),
-            match self.cancel {
-                TrustCancelAction::Quit => " quit",
-                TrustCancelAction::StartupOverview | TrustCancelAction::AgentsOverview => " back",
-                TrustCancelAction::CurrentTask => " cancel",
-            }
-            .dim(),
-        ]);
+        let mut hints = vec![
+            (
+                keys::CONFIRM[0],
+                if self.show_windows_create_sandbox_hint && !self.restricted {
+                    " continue and create sandbox"
+                } else {
+                    " continue"
+                },
+            ),
+            (
+                keys::CANCEL[0],
+                match self.cancel {
+                    TrustCancelAction::Quit => " quit",
+                    TrustCancelAction::StartupOverview | TrustCancelAction::AgentsOverview => {
+                        " back"
+                    }
+                    TrustCancelAction::CurrentTask => " cancel",
+                },
+            ),
+        ];
+        let pointer = pointer.unwrap_or(&fallback);
+        let hint_width = area.width.saturating_sub(4);
         if self.cancel == TrustCancelAction::StartupOverview {
-            let quit = Line::from(vec![" · ".dim(), keys::QUIT[1].into(), " quit".dim()]);
+            let with_quit = hints.iter().copied().chain([(keys::QUIT[1], " quit")]);
             // A wrapped footer can take the last available row from the trust target.
-            if hints.width() + quit.width() <= usize::from(area.width.saturating_sub(4)) {
-                hints.spans.extend(quit.spans);
+            if PickerPromptHints::new(pointer, with_quit).desired_height(hint_width) == 1 {
+                hints.push((keys::QUIT[1], " quit"));
             }
         }
         children.push((
             0,
-            Paragraph::new(hints)
-                .wrap(Wrap { trim: false })
-                .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
+            PickerPromptHints::new(pointer, hints).inset(Insets::vh(0, 2)),
         ));
         children.push((1, RenderableItem::Borrowed(&"")));
 

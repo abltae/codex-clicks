@@ -7,6 +7,7 @@
 
 #![allow(clippy::unwrap_used)]
 
+use crate::bottom_pane::PickerOptionPointer;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_protocol::AccountLoginCompletedNotification;
 use codex_app_server_protocol::AccountUpdatedNotification;
@@ -549,6 +550,23 @@ impl AuthModeWidget {
     }
 
     fn render_pick_mode(&self, area: Rect, buf: &mut Buffer) {
+        self.render_pick_mode_with_pointer(area, buf, None);
+    }
+
+    pub(super) fn pointer_menu_active(&self) -> bool {
+        self.gateway.is_none()
+            && self
+                .sign_in_state
+                .read()
+                .is_ok_and(|state| matches!(*state, SignInState::PickMode))
+    }
+
+    pub(super) fn render_pick_mode_with_pointer(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        pointer: Option<&PickerOptionPointer>,
+    ) {
         let mut lines: Vec<Line> = if self.highlighted_mode.is_alternative() {
             vec!["  Sign in another way".into(), "".into()]
         } else if self.bedrock_setup_enabled || self.gcp_setup_enabled || self.gateway_setup_enabled
@@ -703,16 +721,61 @@ impl AuthModeWidget {
         }
 
         // Keep the options and confirmation hint visible in short terminals.
-        if Paragraph::new(lines.clone())
+        let compact = Paragraph::new(lines.clone())
             .wrap(Wrap { trim: false })
             .line_count(area.width)
-            > usize::from(area.height)
-        {
+            > usize::from(area.height);
+        if compact {
             lines.splice(options_start..options_end, compact_options);
         }
-        Paragraph::new(lines)
+        Paragraph::new(lines.clone())
             .wrap(Wrap { trim: false })
             .render(area, buf);
+        if let Some(pointer) = pointer {
+            pointer.set_wheel_area(area);
+            let row_area = |start: usize, count: usize| {
+                let line_count = |lines: &[Line<'_>]| {
+                    Paragraph::new(lines.to_vec())
+                        .wrap(Wrap { trim: false })
+                        .line_count(area.width)
+                };
+                let start_y = line_count(&lines[..start]).min(usize::from(area.height));
+                let end_y = line_count(&lines[..start + count]).min(usize::from(area.height));
+                Rect::new(
+                    area.x,
+                    area.y + start_y as u16,
+                    area.width,
+                    end_y.saturating_sub(start_y) as u16,
+                )
+            };
+            let options = self.displayed_sign_in_options();
+            let stride = if compact { 1 } else { 3 };
+            for (index, (option, binding)) in options
+                .iter()
+                .zip([
+                    keys::SELECT_FIRST[0],
+                    keys::SELECT_SECOND[0],
+                    keys::SELECT_THIRD[0],
+                    keys::SELECT_FOURTH[0],
+                ])
+                .enumerate()
+            {
+                if *option != SignInOption::ChatGpt || self.is_chatgpt_login_allowed() {
+                    pointer.record_key_area(
+                        row_area(options_start + index * stride, if compact { 1 } else { 2 }),
+                        binding,
+                        buf,
+                    );
+                }
+            }
+            let confirm = options_start
+                + options.len() * stride
+                + if self.is_api_login_allowed() { 0 } else { 2 };
+            pointer.record_key_area(row_area(confirm, 1), self.confirm_binding(), buf);
+            if self.highlighted_mode.is_alternative() {
+                pointer.record_key_area(row_area(confirm + 1, 1), self.cancel_binding(), buf);
+            }
+        }
     }
 
     fn render_continue_in_browser(

@@ -33,6 +33,10 @@ pub(crate) struct DirectoryTrustOptions<'a> {
     pub cancel: Option<TrustCancelAction>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Folder consent needs the active TUI mouse preference."
+)]
 pub(crate) async fn check_directory_trust(
     tui: &mut Tui,
     app_server: &AppServerSession,
@@ -40,6 +44,7 @@ pub(crate) async fn check_directory_trust(
     target: &AppServerTarget,
     cwd: &Path,
     options: DirectoryTrustOptions<'_>,
+    mouse_clicks: bool,
     mut startup_draft: Option<&mut StartupDraftPump>,
 ) -> Result<OnboardingResult> {
     let DirectoryTrustOptions {
@@ -114,6 +119,8 @@ pub(crate) async fn check_directory_trust(
             remote_trust_key,
             is_done: false,
             should_exit: false,
+            pointer: Default::default(),
+            mouse_clicks,
         };
         let result = run_onboarding_screen(
             screen,

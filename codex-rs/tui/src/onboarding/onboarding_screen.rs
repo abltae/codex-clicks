@@ -34,6 +34,7 @@ use codex_protocol::config_types::ForcedLoginMethod;
 
 use crate::LoginStatus;
 use crate::app_server_session::AppServerSession;
+use crate::bottom_pane::PickerOptionPointer;
 use crate::clipboard_copy::CopyFormat;
 use crate::clipboard_copy::CopyStatus;
 use crate::config_update::RemoteProjectTrust;
@@ -103,6 +104,8 @@ pub(crate) struct OnboardingScreen {
     remote_trust_key: Option<String>,
     is_done: bool,
     should_exit: bool,
+    pointer: PickerOptionPointer,
+    mouse_clicks: bool,
 }
 
 pub(crate) struct OnboardingScreenArgs {
@@ -240,6 +243,8 @@ impl OnboardingScreen {
             remote_trust_key,
             is_done: false,
             should_exit: false,
+            pointer: PickerOptionPointer::default(),
+            mouse_clicks: local_settings.tui.mouse_clicks,
         }
     }
 
@@ -310,6 +315,22 @@ impl OnboardingScreen {
             .is_some_and(|step| matches!(step, Step::TrustDirectory(_)))
     }
 
+    fn pointer_step_active(&self) -> bool {
+        match self.current_steps().last() {
+            Some(Step::TrustDirectory(widget)) => widget.get_step_state() == StepState::InProgress,
+            Some(Step::Auth(widget)) => widget.pointer_menu_active(),
+            _ => false,
+        }
+    }
+
+    fn pointer_capture(&self) -> MouseCapture {
+        if self.pointer_step_active() {
+            MouseCapture::Enabled
+        } else {
+            MouseCapture::Disabled
+        }
+    }
+
     fn cancel_auth_if_active(&self) {
         for step in &self.steps {
             if let Step::Auth(widget) = step {
@@ -373,6 +394,8 @@ impl KeyboardHandler for OnboardingScreen {
     /// starts, while cloud provider fields suppress them from the first character.
     /// Control/alt quit chords still work as emergency exits.
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.pointer.reset();
+        self.pointer.clear_geometry();
         if key_event.kind == KeyEventKind::Release {
             if let Some(widget) = self.auth_widget_mut() {
                 widget.handle_key_event(key_event);
@@ -452,6 +475,7 @@ fn suppress_quit_while_typing(key_event: KeyEvent, text_entry_context: TextEntry
 
 impl WidgetRef for &OnboardingScreen {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.clear_geometry();
         let suppress_animations = self.should_suppress_animations();
         let logo_presentation = if suppress_animations {
             Presentation::Hidden
@@ -526,7 +550,19 @@ impl WidgetRef for &OnboardingScreen {
                     height: h,
                 };
                 Clear.render(target, buf);
-                step.render_ref(target, buf);
+                if i + 1 == current_steps.len() && self.pointer_step_active() {
+                    match step {
+                        Step::Auth(widget) => {
+                            widget.render_pick_mode_with_pointer(target, buf, Some(&self.pointer))
+                        }
+                        Step::TrustDirectory(widget) => {
+                            widget.render_with_pointer(target, buf, Some(&self.pointer))
+                        }
+                        _ => step.render_ref(target, buf),
+                    }
+                } else {
+                    step.render_ref(target, buf);
+                }
                 y = y.saturating_add(h);
             }
             i += 1;
@@ -624,6 +660,8 @@ pub(crate) async fn run_gateway_device_login(
         remote_trust_key: None,
         is_done: false,
         should_exit: false,
+        pointer: PickerOptionPointer::default(),
+        mouse_clicks: false,
     };
     let result = run_onboarding_screen(
         screen,
@@ -655,6 +693,8 @@ pub(crate) async fn run_gov_cloud_guidance(tui: &mut Tui) -> Result<()> {
         remote_trust_key: None,
         is_done: false,
         should_exit: false,
+        pointer: PickerOptionPointer::default(),
+        mouse_clicks: false,
     };
     let result = run_onboarding_screen(
         screen, /*app_server_request_handle*/ None, /*app_server*/ None, tui,
@@ -682,9 +722,21 @@ pub(super) async fn run_onboarding_screen(
     app_server: Option<&mut AppServerSession>,
     tui: &mut Tui,
 ) -> Result<OnboardingResult> {
-    // Let the terminal select and copy login URLs and device codes, even in fullscreen mode.
+    let was_alternate = tui.is_alt_screen_active();
+    let has_pointer_step = onboarding_screen
+        .steps
+        .iter()
+        .any(|step| matches!(step, Step::Auth(_) | Step::TrustDirectory(_)));
     let previous_mouse_capture = tui.mouse_capture;
-    let result = match tui.set_mouse_capture(MouseCapture::Disabled) {
+    let result = match tui
+        .set_mouse_capture(onboarding_screen.pointer_capture())
+        .and_then(|()| {
+            if has_pointer_step {
+                tui.enter_alt_screen()
+            } else {
+                Ok(())
+            }
+        }) {
         Ok(()) => {
             run_onboarding_screen_inner(
                 onboarding_screen,
@@ -696,8 +748,13 @@ pub(super) async fn run_onboarding_screen(
         }
         Err(error) => Err(error.into()),
     };
+    let leave = if !was_alternate && tui.is_alt_screen_active() {
+        tui.leave_alt_screen()
+    } else {
+        Ok(())
+    };
     let restore = tui.set_mouse_capture(previous_mouse_capture);
-    result.and_then(|result| restore.map(|()| result).map_err(Into::into))
+    result.and_then(|result| leave.and(restore).map(|()| result).map_err(Into::into))
 }
 
 // A queued confirmation must not accept a disconnected folder, even when opening
@@ -768,6 +825,22 @@ async fn run_onboarding_screen_inner(
                 };
                 if let Some(event) = event {
                     tui.screen_size_for_event(&event)?;
+                    let event = if let TuiEvent::Mouse(mouse) = event {
+                        if !onboarding_screen.pointer_step_active() || !tui.is_alt_screen_active() {
+                            continue;
+                        }
+                        match onboarding_screen.pointer.handle(mouse, onboarding_screen.mouse_clicks) {
+                            Some(key) => TuiEvent::Key(key),
+                            None => {
+                                if onboarding_screen.mouse_clicks {
+                                    tui.frame_requester().schedule_frame();
+                                }
+                                continue;
+                            }
+                        }
+                    } else {
+                        event
+                    };
                     match event {
                         TuiEvent::Key(key_event) => {
                             let key_event = crate::key_hint::base_layout_shortcut(key_event).unwrap_or(key_event);
@@ -820,6 +893,9 @@ async fn run_onboarding_screen_inner(
                         | TuiEvent::Resize(_)
                         | TuiEvent::FocusGained
                         | TuiEvent::FocusLost => {
+                            if matches!(event, TuiEvent::FocusLost | TuiEvent::Resize(_) | TuiEvent::Resume) {
+                                onboarding_screen.pointer.reset();
+                            }
                             if let Some((id, result)) = tui.clipboard.poll().cloned()
                                 && let Some((pending_id, login_id)) = &pending_copy
                                 && id == *pending_id
@@ -878,7 +954,7 @@ async fn run_onboarding_screen_inner(
                                 frame.render_widget_ref(&onboarding_screen, frame.area());
                             })?;
                         }
-                        TuiEvent::Mouse(_) => {}
+                        TuiEvent::Mouse(_) => unreachable!("mouse events are normalized before dispatch"),
                     }
                 } else {
                     return Err(std::io::Error::new(std::io::ErrorKind::Interrupted, StartupCancelled).into());
@@ -917,6 +993,12 @@ async fn run_onboarding_screen_inner(
             }
         }
 
+        let capture = onboarding_screen.pointer_capture();
+        if tui.mouse_capture != capture {
+            onboarding_screen.pointer.reset();
+            onboarding_screen.pointer.clear_geometry();
+            tui.set_mouse_capture(capture)?;
+        }
         discard_pending_input_on_trust_step_transition(
             &onboarding_screen,
             &mut trust_step_was_active,
@@ -1123,6 +1205,71 @@ mod tests {
     }
 
     #[test]
+    fn mouse_directory_trust_requires_a_confirmed_action() {
+        use crossterm::event::MouseButton;
+        use crossterm::event::MouseEvent;
+        use crossterm::event::MouseEventKind;
+        use ratatui::buffer::Buffer;
+        use ratatui::layout::Rect;
+        use ratatui::widgets::WidgetRef;
+
+        let mut screen = OnboardingScreen {
+            request_frame: FrameRequester::test_dummy(),
+            steps: vec![Step::TrustDirectory(TrustDirectoryWidget {
+                restricted: false,
+                existing_task: false,
+                cancel: super::super::trust_directory::TrustCancelAction::Quit,
+                cwd: PathBuf::from("/workspace/project"),
+                trust_target: PathBuf::from("/workspace/project"),
+                show_windows_create_sandbox_hint: false,
+                should_quit: false,
+                selection: None,
+                highlighted: TrustDirectorySelection::Quit,
+                error: None,
+            })],
+            remote_trust_key: None,
+            is_done: false,
+            should_exit: false,
+            pointer: Default::default(),
+            mouse_clicks: true,
+        };
+        let click = |screen: &mut OnboardingScreen, label: &str, enabled| {
+            let area = Rect::new(0, 0, 80, 20);
+            let mut buf = Buffer::empty(area);
+            (&*screen).render_ref(area, &mut buf);
+            let (column, row) = (0..area.height)
+                .find_map(|y| {
+                    let line: String = (0..area.width).map(|x| buf[(x, y)].symbol()).collect();
+                    line.find(label).map(|x| (x as u16, y))
+                })
+                .unwrap();
+            for (kind, column) in [
+                (MouseEventKind::Down(MouseButton::Left), column),
+                (MouseEventKind::Up(MouseButton::Left), column + 1),
+            ] {
+                if let Some(key) = screen.pointer.handle(
+                    MouseEvent {
+                        kind,
+                        column,
+                        row,
+                        modifiers: KeyModifiers::NONE,
+                    },
+                    enabled,
+                ) {
+                    screen.handle_key_event(key);
+                }
+            }
+        };
+        click(&mut screen, "1. Trust and continue", true);
+        assert!(screen.is_trust_step_active());
+        click(&mut screen, "enter continue", false);
+        assert!(screen.is_trust_step_active());
+        click(&mut screen, "enter continue", true);
+        assert!(screen.is_done());
+        assert!(!screen.should_exit());
+    }
+
+    #[test]
     fn buffered_enter_is_discarded_when_trust_step_becomes_active() {
         let mut onboarding_screen = OnboardingScreen {
             request_frame: FrameRequester::test_dummy(),
@@ -1141,6 +1288,8 @@ mod tests {
             remote_trust_key: None,
             is_done: false,
             should_exit: false,
+            pointer: Default::default(),
+            mouse_clicks: true,
         };
 
         let mut buffered_keys = vec![KeyEvent::from(KeyCode::Enter)];
@@ -1208,6 +1357,8 @@ mod tests {
                 remote_trust_key: Some("/workspace/project".to_string()),
                 is_done: false,
                 should_exit: false,
+                pointer: Default::default(),
+                mouse_clicks: true,
             };
             screen.handle_key_event(key.into());
             assert!(!persist_selected_trust(&mut screen, /*request_handle*/ None).await);
@@ -1239,6 +1390,8 @@ mod tests {
             remote_trust_key: None,
             is_done: false,
             should_exit: false,
+            pointer: Default::default(),
+            mouse_clicks: true,
         };
 
         let persisted =

@@ -277,6 +277,7 @@ impl App {
             target,
             cwd,
             options,
+            local_settings.tui.mouse_clicks,
             startup_draft.as_deref_mut(),
         )
         .await

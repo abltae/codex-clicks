@@ -232,6 +232,7 @@ pub(crate) use picker_option::PickerOptionPointer;
 pub(crate) use picker_option::PickerPromptHints;
 pub(crate) use picker_option::PickerPromptScreen;
 pub(crate) use picker_option::clickable_picker_option_list;
+pub(crate) use picker_option::clickable_picker_option_row;
 pub(crate) use picker_option::picker_option_list;
 pub(crate) use picker_option::picker_option_row;
 pub(crate) mod popup_consts;
