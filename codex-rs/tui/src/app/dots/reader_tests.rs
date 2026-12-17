@@ -1626,7 +1626,7 @@ async fn deleted_dot_message_on_an_older_page_does_not_survive_reopening() -> Re
     › Dot draft
 
       Juniper
-      ⌃/ to switch · ⌃c to close
+      Shortcuts · ⌃/ to switch · ⌃c to close
     ");
     server.shutdown().await?;
     tokio::time::timeout(Duration::from_secs(10), rpc).await???;
