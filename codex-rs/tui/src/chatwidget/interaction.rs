@@ -118,6 +118,9 @@ impl ChatWidget {
         self.sync_mouse_clicks();
         let had_view = self.bottom_pane.has_active_modal();
         let handled = self.bottom_pane.handle_view_mouse(event);
+        if handled && !had_view {
+            self.deliver_question_submission();
+        }
         if handled && had_view && self.bottom_pane.no_modal_or_popup_active() {
             self.on_modal_or_popup_closed();
         }

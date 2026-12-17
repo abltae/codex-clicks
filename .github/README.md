@@ -9,6 +9,7 @@ My fork of the [OpenAI Codex CLI](https://github.com/openai/codex) adds mouse cl
 - Click a working-directory option when resuming or forking, choose whether to unarchive a conversation, and click the update and model-migration prompt controls. Their displayed footer shortcuts are clickable too.
 - Use the mouse in startup hook review to review hooks, trust them, or continue without trusting them. In the hooks browser, click an event or handler to inspect it, click the available action shortcuts, and scroll the list with the wheel.
 - Scroll the feedback disclosure and click the available save, send, or cancel shortcuts.
+- Scroll asynchronous question choices and click a choice to answer or open the Other input.
 - Scroll with the wheel, drag the scrollbar thumb, or click the track, arrows, and `↑/↓ N more` rows.
 - Expand or collapse tool results in the transcript, and click a previous session in `/resume` or `/fork`.
 

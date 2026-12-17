@@ -13,6 +13,7 @@ pub(super) struct OptionViewport {
     offset: usize,
     total: usize,
     pub(super) visible: std::ops::Range<usize>,
+    pub(super) hits: Vec<(usize, Rect)>,
     pub(super) selected: Option<usize>,
     selected_start: usize,
     seen_end: usize,
@@ -119,12 +120,22 @@ impl AsyncQuestions {
         let mut first_full = None;
         let mut full_count = 0;
         viewport.horizontally_clipped.clear();
+        viewport.hits.clear();
         let fits = |line: &HyperlinkLine| line.line.width() <= usize::from(area.width);
         for (index, lines) in lines.iter().enumerate() {
             let end = start + lines.len();
             let visible_start = start.max(offset);
             let visible_end = end.min(offset + available);
             if visible_start < visible_end {
+                viewport.hits.push((
+                    index,
+                    Rect::new(
+                        area.x,
+                        area.y + (bottom_padding + visible_start - offset) as u16,
+                        area.width,
+                        (visible_end - visible_start) as u16,
+                    ),
+                ));
                 for line in visible_start..visible_end {
                     let y = area.y + (bottom_padding + line - offset) as u16;
                     (&lines[line - start]).render(Rect::new(area.x, y, area.width, 1), buf);

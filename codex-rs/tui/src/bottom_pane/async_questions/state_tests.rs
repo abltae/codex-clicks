@@ -28,6 +28,38 @@ fn editor() -> AsyncQuestions {
 }
 
 #[test]
+fn mouse_async_questions_use_painted_options_and_tolerate_jitter() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+
+    let mut editor = editor();
+    editor.set_expanded(/*expanded*/ true);
+    editor.navigate(/*forward*/ true);
+    render_editor(&editor, 80, 12);
+    let area = editor.option_viewport.borrow().hits[0].1;
+    assert_eq!(editor.mouse_hover_area((area.x, area.y).into()), Some(area));
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), area.x),
+        (MouseEventKind::Up(MouseButton::Left), area.x + 1),
+    ] {
+        assert!(editor.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: area.y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+    let Some(QuestionSubmission::Submit(reply)) = editor.submission.take() else {
+        panic!("click should submit the painted choice");
+    };
+    assert_eq!(
+        crate::async_question_reply::display_text(&reply).as_deref(),
+        Some("> Second\n\nNamed")
+    );
+}
+
+#[test]
 fn taking_pending_drafts_preserves_order_expands_pastes_and_skips_blank_drafts() {
     let mut editor = editor();
     editor.state.pending[0].question.title = "First\n\n".into();

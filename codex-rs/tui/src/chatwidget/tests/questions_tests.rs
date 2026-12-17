@@ -691,6 +691,17 @@ async fn expanded_question_yields_mouse_to_terminal_for_links() {
 }
 
 #[tokio::test]
+async fn expanded_question_with_choices_keeps_fullscreen_mouse_capture() {
+    let (mut chat, _rx, _ops) = make_chatwidget_manual(/*model_override*/ None).await;
+    chat.add_async_questions("message", &[question("Pick", Some(vec!["One".into()]))]);
+    chat.handle_key_event(KeyEvent::new(KeyCode::Up, KeyModifiers::ALT));
+    assert_eq!(
+        chat.mouse_capture(/*owned_screen*/ true),
+        crate::tui::MouseCapture::Inherit
+    );
+}
+
+#[tokio::test]
 async fn question_queue_key_does_not_steer_the_running_turn() {
     let (mut chat, _rx, mut ops) = make_chatwidget_manual(/*model_override*/ None).await;
     open_questions(&mut chat, /*options*/ None);

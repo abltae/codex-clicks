@@ -2,6 +2,11 @@
 //! Inline Other reserves Up/Down for choices; j/k retain their Vim behavior.
 
 use super::*;
+use crate::bottom_pane::pointer_click::PointerOutcome;
+use crate::bottom_pane::toggle_list_mouse::segment_at;
+use crate::bottom_pane::wheel_rows_in;
+use crossterm::event::MouseEvent;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 
 impl AsyncQuestions {
@@ -125,6 +130,35 @@ impl AsyncQuestions {
 }
 
 impl BottomPaneView for AsyncQuestions {
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.option_viewport
+            .borrow()
+            .hits
+            .iter()
+            .find_map(|(_, area)| area.contains(point).then_some(*area))
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        let viewport = self.option_viewport.get_mut();
+        if let Some(rows) = wheel_rows_in(event, viewport.area) {
+            self.option_click.reset();
+            viewport.scroll(rows.into());
+            return true;
+        }
+        match self
+            .option_click
+            .handle_same_target(event, |x, y| segment_at(&viewport.hits, x, y))
+        {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(index) => {
+                self.snooze_auto_resolution();
+                self.select_and_accept_option(index);
+                true
+            }
+        }
+    }
+
     fn cancel_vim_count(&mut self) {
         self.composer.cancel_vim_count();
     }
@@ -146,6 +180,7 @@ impl BottomPaneView for AsyncQuestions {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.option_click.reset();
         if key.kind == KeyEventKind::Repeat && self.other_selector == Some(key.code) {
             return;
         }
@@ -247,11 +282,9 @@ impl BottomPaneView for AsyncQuestions {
                 if key.kind != KeyEventKind::Press {
                     return;
                 }
-                self.select_option(index);
+                self.select_and_accept_option(index);
                 if self.other_selected() {
                     self.other_selector = Some(key.code);
-                } else {
-                    self.go_next_or_submit();
                 }
             } else {
                 self.focus_other();
@@ -308,5 +341,14 @@ impl BottomPaneView for AsyncQuestions {
             .into_iter()
             .chain(self.composer.footer_flash_delay())
             .min()
+    }
+}
+
+impl AsyncQuestions {
+    fn select_and_accept_option(&mut self, index: usize) {
+        self.select_option(index);
+        if !self.other_selected() {
+            self.go_next_or_submit();
+        }
     }
 }

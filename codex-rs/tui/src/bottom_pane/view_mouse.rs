@@ -5,6 +5,7 @@
 //! rendered into. With `tui.mouse_clicks = false`, views receive wheel events only.
 
 use super::BottomPane;
+use super::bottom_pane_view::BottomPaneView;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 
@@ -26,7 +27,10 @@ impl BottomPane {
         }
         match self.view_stack.last() {
             Some(view) => view.mouse_hover_area(point),
-            None => self.composer.popup_hover_area(point),
+            None => match self.questions.as_ref().filter(|q| q.expanded) {
+                Some(questions) => questions.mouse_hover_area(point),
+                None => self.composer.popup_hover_area(point),
+            },
         }
     }
 
@@ -48,7 +52,16 @@ impl BottomPane {
             return false;
         }
         let Some(view) = self.view_stack.last_mut() else {
-            return false;
+            let handled = self
+                .questions
+                .as_mut()
+                .filter(|q| q.expanded)
+                .is_some_and(|questions| questions.handle_mouse(event));
+            if handled {
+                self.request_redraw();
+                self.schedule_active_view_frame();
+            }
+            return handled;
         };
         if !view.handle_mouse(event) {
             return false;

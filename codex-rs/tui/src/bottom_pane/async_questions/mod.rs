@@ -9,6 +9,7 @@ use crate::bottom_pane::ChatComposerConfig;
 use crate::bottom_pane::InputResult;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
 use crate::bottom_pane::chat_composer::ComposerDraft;
+use crate::bottom_pane::pointer_click::PlainClick;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::GenericDisplayRow;
 use crate::bottom_pane::selection_popup_common::styled_row_lines;
@@ -71,6 +72,7 @@ pub(crate) struct AsyncQuestions {
     pub(crate) delivery_enabled: bool,
     pub(crate) submission: Option<QuestionSubmission>,
     option_viewport: std::cell::RefCell<options::OptionViewport>,
+    option_click: PlainClick<usize>,
     keymap: RuntimeKeymap,
     // Ignore autorepeat from the number key that opened Other.
     other_selector: Option<KeyCode>,
@@ -106,6 +108,7 @@ impl AsyncQuestions {
             delivery_enabled: true,
             submission: None,
             option_viewport: Default::default(),
+            option_click: PlainClick::default(),
             keymap,
             other_selector: None,
             composer,
@@ -136,7 +139,7 @@ impl AsyncQuestions {
             .unwrap_or_default()
     }
 
-    fn has_options(&self) -> bool {
+    pub(crate) fn has_options(&self) -> bool {
         !self.options().is_empty()
     }
 
@@ -233,6 +236,7 @@ impl AsyncQuestions {
     }
 
     fn restore_current_draft(&mut self) {
+        self.option_click.reset();
         self.option_viewport.take();
         self.sync_composer_placeholder();
         let draft = self

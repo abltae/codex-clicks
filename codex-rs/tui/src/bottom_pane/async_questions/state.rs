@@ -63,6 +63,7 @@ impl AsyncQuestions {
         self.save_current_draft();
         if !expanded {
             self.option_viewport.take();
+            self.option_click.reset();
         }
         self.expanded = expanded && !self.state.pending.is_empty();
         if self.expanded {

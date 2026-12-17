@@ -12,12 +12,11 @@ impl App {
         tui: &mut tui::Tui,
         mouse: MouseEvent,
     ) -> bool {
-        if !self.chat_widget.has_active_modal()
-            || (self.reconnect.offline
-                && !self
-                    .chat_widget
-                    .active_view_accepts_input_when_disconnected()
-                && !is_vertical_wheel(mouse))
+        if (self.reconnect.offline
+            && !self
+                .chat_widget
+                .active_view_accepts_input_when_disconnected()
+            && !is_vertical_wheel(mouse))
             || !self.chat_widget.handle_view_mouse(mouse)
         {
             return false;
