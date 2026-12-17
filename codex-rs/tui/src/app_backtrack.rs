@@ -419,6 +419,14 @@ impl App {
         }
         let input = matches!(&event, TuiEvent::Key(key) if key.kind != KeyEventKind::Release)
             || matches!(&event, TuiEvent::Mouse(mouse) if mouse.kind != crossterm::event::MouseEventKind::Moved);
+        if let Some(overlay) = &mut self.overlay {
+            overlay.set_mouse_clicks_enabled(
+                self.thread_views
+                    .current()
+                    .chat_widget
+                    .mouse_clicks_enabled(),
+            );
+        }
         if (input
             || matches!(
                 &event,
@@ -521,9 +529,7 @@ impl App {
             return Ok(());
         }
 
-        let mouse_clicks_enabled = self.chat_widget.mouse_clicks_enabled();
         if let Some(overlay) = &mut self.overlay {
-            overlay.set_mouse_clicks_enabled(mouse_clicks_enabled);
             tui.with_shortcut_hud(hud, |tui| overlay.handle_event(tui, event))?;
             if overlay.is_done() {
                 self.close_transcript_overlay(tui);

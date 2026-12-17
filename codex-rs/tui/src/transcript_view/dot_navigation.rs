@@ -580,7 +580,22 @@ impl TranscriptView {
                 text.truncate(end);
             }
         }
-        let mut line = Line::from(text);
+        let mut line = if self.reply_focus == Some(ReplyFocus::Messages)
+            && notice.is_none()
+            && let Some((before, after)) = text.split_once(" · Esc")
+            && (after.is_empty() || after.starts_with(" · ") || after.starts_with(" back"))
+        {
+            let mut spans = vec![format!("{before} · ").into()];
+            spans.extend(crate::key_hint::key_label_spans("Esc"));
+            if let Some(tail) = after.strip_prefix(" back") {
+                spans.extend([" back".into(), tail.to_owned().into()]);
+            } else {
+                spans.push(after.to_owned().into());
+            }
+            Line::from(spans)
+        } else {
+            Line::from(text)
+        };
         if self.reply_focus.is_some() && notice.is_none() {
             use ratatui::style::Stylize;
             line = line.dim();

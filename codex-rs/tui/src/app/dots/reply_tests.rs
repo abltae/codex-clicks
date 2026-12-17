@@ -764,6 +764,57 @@ async fn consecutive_escape_returns_from_inline_replies_and_room_reader() -> Res
 }
 
 #[tokio::test]
+async fn mouse_esc_back_returns_from_dot_replies() -> Result<()> {
+    use crate::app::owned_transcript::tests::mouse;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEventKind;
+    use ratatui::style::Modifier;
+
+    for owned in [false, true] {
+        let (mut app, mut server, mut tui) = fixture(owned).await?;
+        for event in [
+            TuiEvent::Draw,
+            TuiEvent::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::CONTROL)),
+            TuiEvent::Key(KeyCode::Char('[').into()),
+            TuiEvent::Draw,
+            TuiEvent::Key(KeyCode::Enter.into()),
+            TuiEvent::Draw,
+        ] {
+            Box::pin(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+        }
+        assert!(
+            matches!(&app.overlay, Some(Overlay::Transcript(reader)) if reader.is_dot_exchange())
+        );
+        let buffer = tui.terminal.previous_buffer();
+        let (x, y) = locate(&buffer_text(buffer), "Esc back");
+        for event in [mouse(MouseEventKind::Moved, x, y), TuiEvent::Draw] {
+            Box::pin(app.handle_tui_event(&mut tui, &mut server, event)).await?;
+        }
+        assert!(
+            tui.terminal.previous_buffer()[(x, y)]
+                .modifier
+                .contains(Modifier::REVERSED)
+        );
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), x),
+            (MouseEventKind::Up(MouseButton::Left), x + 1),
+        ] {
+            Box::pin(app.handle_tui_event(&mut tui, &mut server, mouse(kind, column, y))).await?;
+        }
+        if owned {
+            assert!(app.overlay.is_none());
+        } else {
+            assert!(
+                matches!(&app.overlay, Some(Overlay::Transcript(reader)) if !reader.is_dot_exchange())
+            );
+        }
+        server.shutdown().await?;
+        tui.set_owned_screen(false)?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn returning_from_replies_preserves_the_accepted_find_hit() -> Result<()> {
     let (mut app, mut server, mut tui) = fixture(/*owned*/ false).await?;
     for event in [

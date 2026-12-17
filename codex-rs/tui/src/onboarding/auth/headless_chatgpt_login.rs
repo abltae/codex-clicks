@@ -3,13 +3,11 @@ use codex_app_server_protocol::LoginAccountParams;
 use codex_app_server_protocol::LoginAccountResponse;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::prelude::Widget;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
-use ratatui::widgets::Wrap;
 use uuid::Uuid;
 
+use crate::bottom_pane::PickerOptionPointer;
 use crate::motion::MotionMode;
 use crate::motion::shimmer_text;
 
@@ -87,6 +85,7 @@ pub(super) fn render_device_code_login(
     area: Rect,
     buf: &mut Buffer,
     state: &ContinueWithDeviceCodeState,
+    pointer: Option<&PickerOptionPointer>,
 ) {
     let banner = if state.is_showing_copyable_auth() {
         "Finish signing in via your browser"
@@ -117,6 +116,7 @@ pub(super) fn render_device_code_login(
             "  2. Enter this one-time code after you are signed in (expires in 15 minutes)",
         ],
         widget.cancel_binding(),
+        pointer,
     );
 }
 
@@ -127,6 +127,7 @@ pub(crate) fn render_device_code_prompt<'a>(
     prompt: Option<(&'a str, &'a str)>,
     [open_link, enter_code]: [&str; 2],
     cancel: crate::key_hint::KeyBinding,
+    pointer: Option<&PickerOptionPointer>,
 ) {
     let mut lines = vec![heading, "".into()];
     let verification_url = if let Some((verification_url, user_code)) = prompt {
@@ -154,14 +155,7 @@ pub(crate) fn render_device_code_prompt<'a>(
         None
     };
 
-    lines.push(Line::from(vec![
-        "  Press ".dim(),
-        cancel.into(),
-        " to cancel".dim(),
-    ]));
-    Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .render(area, buf);
+    super::render_pending_login_lines(area, buf, lines, cancel, pointer);
 
     if let Some(url) = verification_url {
         mark_url_hyperlink(buf, area, url);

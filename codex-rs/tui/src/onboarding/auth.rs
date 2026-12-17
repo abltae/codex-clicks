@@ -549,19 +549,19 @@ impl AuthModeWidget {
         self.request_frame.schedule_frame();
     }
 
-    fn render_pick_mode(&self, area: Rect, buf: &mut Buffer) {
-        self.render_pick_mode_with_pointer(area, buf, None);
-    }
-
-    pub(super) fn pointer_menu_active(&self) -> bool {
+    pub(super) fn pointer_active(&self) -> bool {
         self.gateway.is_none()
-            && self
-                .sign_in_state
-                .read()
-                .is_ok_and(|state| matches!(*state, SignInState::PickMode))
+            && self.sign_in_state.read().is_ok_and(|state| {
+                matches!(
+                    *state,
+                    SignInState::PickMode
+                        | SignInState::ChatGptContinueInBrowser(_)
+                        | SignInState::ChatGptDeviceCode(_)
+                )
+            })
     }
 
-    pub(super) fn render_pick_mode_with_pointer(
+    fn render_pick_mode_with_pointer(
         &self,
         area: Rect,
         buf: &mut Buffer,
@@ -783,6 +783,7 @@ impl AuthModeWidget {
         area: Rect,
         buf: &mut Buffer,
         state: &ContinueInBrowserState,
+        pointer: Option<&PickerOptionPointer>,
     ) {
         let mut spans = vec!["  ".into()];
         if self.animations_enabled && !self.animations_suppressed.get() {
@@ -826,14 +827,7 @@ impl AuthModeWidget {
             None
         };
 
-        lines.push(Line::from(vec![
-            "  Press ".dim(),
-            self.cancel_binding().into(),
-            " to cancel".dim(),
-        ]));
-        Paragraph::new(lines)
-            .wrap(Wrap { trim: false })
-            .render(area, buf);
+        render_pending_login_lines(area, buf, lines, self.cancel_binding(), pointer);
 
         // Wrap cyan+underlined URL cells with OSC 8 so the terminal treats
         // the entire region as a single clickable hyperlink.
@@ -1292,6 +1286,55 @@ impl StepStateProvider for AuthModeWidget {
 
 impl WidgetRef for AuthModeWidget {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.render_with_pointer(area, buf, None);
+    }
+}
+
+fn render_pending_login_lines<'a>(
+    area: Rect,
+    buf: &mut Buffer,
+    mut lines: Vec<Line<'a>>,
+    cancel: KeyBinding,
+    pointer: Option<&PickerOptionPointer>,
+) {
+    let wrap = Wrap { trim: false };
+    let cancel_start = pointer.map(|_| {
+        Paragraph::new(lines.clone())
+            .wrap(wrap)
+            .line_count(area.width)
+    });
+    lines.push(Line::from(vec![
+        "  Press ".dim(),
+        cancel.into(),
+        " to cancel".dim(),
+    ]));
+    let paragraph = Paragraph::new(lines).wrap(wrap);
+    let cancel_end = pointer.map(|_| paragraph.line_count(area.width));
+    paragraph.render(area, buf);
+    if let (Some(pointer), Some(start), Some(end)) = (pointer, cancel_start, cancel_end) {
+        for row in area.rows().take(end).skip(start) {
+            let mut cells = row
+                .positions()
+                .filter(|&point| !buf[point].symbol().trim().is_empty());
+            if let Some(first) = cells.next() {
+                let last = cells.last().unwrap_or(first);
+                pointer.record_key_area(
+                    Rect::new(first.x, row.y, last.x - first.x + 1, 1),
+                    cancel,
+                    buf,
+                );
+            }
+        }
+    }
+}
+
+impl AuthModeWidget {
+    pub(super) fn render_with_pointer(
+        &self,
+        area: Rect,
+        buf: &mut Buffer,
+        pointer: Option<&PickerOptionPointer>,
+    ) {
         if let Some(wizard) = &self.gateway {
             wizard.render(area, buf);
             return;
@@ -1299,13 +1342,13 @@ impl WidgetRef for AuthModeWidget {
         let sign_in_state = self.sign_in_state.read().unwrap();
         match &*sign_in_state {
             SignInState::PickMode => {
-                self.render_pick_mode(area, buf);
+                self.render_pick_mode_with_pointer(area, buf, pointer);
             }
             SignInState::ChatGptContinueInBrowser(state) => {
-                self.render_continue_in_browser(area, buf, state);
+                self.render_continue_in_browser(area, buf, state, pointer);
             }
             SignInState::ChatGptDeviceCode(state) => {
-                headless_chatgpt_login::render_device_code_login(self, area, buf, state);
+                headless_chatgpt_login::render_device_code_login(self, area, buf, state, pointer);
             }
             SignInState::ChatGptSuccessMessage => {
                 self.render_chatgpt_success_message(area, buf);
@@ -1640,7 +1683,7 @@ mod tests {
 
         let area = Rect::new(0, 0, 76, 19);
         let mut buffer = Buffer::empty(area);
-        widget.render_pick_mode(area, &mut buffer);
+        widget.render_ref(area, &mut buffer);
         let mut rows = (area.top()..area.bottom())
             .map(|row| {
                 (area.left()..area.right())
@@ -1704,6 +1747,81 @@ mod tests {
             assert!(matches!(
                 &*widget.sign_in_state.read().unwrap(),
                 SignInState::ChatGptSuccess
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn mouse_cancels_pending_browser_and_device_login() {
+        use crossterm::event::MouseButton;
+        use crossterm::event::MouseEvent;
+        use crossterm::event::MouseEventKind;
+        use ratatui::style::Modifier;
+
+        let (mut widget, _tmp) = widget_forced_chatgpt().await;
+        for state in [
+            SignInState::ChatGptContinueInBrowser(ContinueInBrowserState {
+                login_id: "browser-login".into(),
+                auth_url: PRODUCTION_LENGTH_AUTH_URL.into(),
+            }),
+            SignInState::ChatGptDeviceCode(ContinueWithDeviceCodeState::ready(
+                "request".into(),
+                "device-login".into(),
+                "https://chatgpt.com/device".into(),
+                "ABCD-EFGH".into(),
+            )),
+        ] {
+            *widget.sign_in_state.write().unwrap() = state;
+            assert!(widget.pointer_active());
+            let area = Rect::new(3, 2, 44, 30);
+            let mut buf = Buffer::empty(area);
+            let mut pointer = PickerOptionPointer::default();
+            widget.render_with_pointer(area, &mut buf, Some(&pointer));
+            let row = area
+                .rows()
+                .find(|row| {
+                    row.positions()
+                        .map(|point| buf[point].symbol())
+                        .collect::<String>()
+                        .contains("to cancel")
+                })
+                .expect("painted cancel hint");
+            let mouse = |kind, column| MouseEvent {
+                kind,
+                column,
+                row: row.y,
+                modifiers: KeyModifiers::NONE,
+            };
+            let column = area.x + 3;
+            assert_eq!(
+                pointer.handle(mouse(MouseEventKind::Moved, column), false),
+                None
+            );
+            assert_eq!(
+                pointer.handle(mouse(MouseEventKind::Up(MouseButton::Left), column), false),
+                None
+            );
+            assert_eq!(
+                pointer.handle(mouse(MouseEventKind::Moved, column), true),
+                None
+            );
+            pointer.clear_geometry();
+            widget.render_with_pointer(area, &mut buf, Some(&pointer));
+            assert!(buf[(column, row.y)].modifier.contains(Modifier::REVERSED));
+            assert_eq!(
+                pointer.handle(mouse(MouseEventKind::Down(MouseButton::Left), column), true),
+                None
+            );
+            let key = pointer
+                .handle(
+                    mouse(MouseEventKind::Up(MouseButton::Left), column + 1),
+                    true,
+                )
+                .expect("cancel key from same-hint click");
+            widget.handle_key_event(key);
+            assert!(matches!(
+                *widget.sign_in_state.read().unwrap(),
+                SignInState::PickMode
             ));
         }
     }

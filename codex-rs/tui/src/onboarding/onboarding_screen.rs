@@ -318,7 +318,7 @@ impl OnboardingScreen {
     fn pointer_step_active(&self) -> bool {
         match self.current_steps().last() {
             Some(Step::TrustDirectory(widget)) => widget.get_step_state() == StepState::InProgress,
-            Some(Step::Auth(widget)) => widget.pointer_menu_active(),
+            Some(Step::Auth(widget)) => widget.pointer_active(),
             _ => false,
         }
     }
@@ -553,7 +553,7 @@ impl WidgetRef for &OnboardingScreen {
                 if i + 1 == current_steps.len() && self.pointer_step_active() {
                     match step {
                         Step::Auth(widget) => {
-                            widget.render_pick_mode_with_pointer(target, buf, Some(&self.pointer))
+                            widget.render_with_pointer(target, buf, Some(&self.pointer))
                         }
                         Step::TrustDirectory(widget) => {
                             widget.render_with_pointer(target, buf, Some(&self.pointer))
@@ -646,6 +646,7 @@ pub(crate) fn render_gateway_device_prompt(
             "  2. Enter this one-time code when prompted",
         ],
         keys::CANCEL[0],
+        None,
     );
 }
 
