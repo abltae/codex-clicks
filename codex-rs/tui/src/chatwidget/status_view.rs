@@ -25,6 +25,7 @@ use crate::keymap::KeymapContextSet;
 use crate::keymap::ListAction;
 use crate::keymap::ListKeymap;
 use crate::render::renderable::Renderable;
+use crate::status::StatusFieldId;
 use crate::status::StatusReport;
 use crate::status::StatusTab;
 use crate::style::accent_color;
@@ -36,6 +37,7 @@ use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use navigation::Viewport;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Position;
@@ -78,6 +80,9 @@ pub(super) struct StatusView {
     body: Cell<Rect>,
     footer_hits: RefCell<Vec<(key_hint::KeyBinding, Rect)>>,
     footer_click: PlainClick<key_hint::KeyBinding>,
+    field_hits: RefCell<Vec<(StatusFieldId, Rect)>>,
+    field_click: PlainClick<usize>,
+    pressed_field: Option<StatusFieldId>,
 }
 
 impl StatusView {
@@ -97,6 +102,9 @@ impl StatusView {
             body: Cell::default(),
             footer_hits: RefCell::default(),
             footer_click: PlainClick::default(),
+            field_hits: RefCell::default(),
+            field_click: PlainClick::default(),
+            pressed_field: None,
         }
     }
 
@@ -288,7 +296,18 @@ impl StatusView {
         if self.tab != tab {
             self.tab = tab;
             self.viewport.get_mut().reset();
+            self.reset_field_click();
         }
+    }
+
+    fn reset_field_click(&mut self) {
+        self.field_click.reset();
+        self.pressed_field = None;
+    }
+
+    fn copy_field(&self, tab: &StatusTab, index: usize) {
+        let field = &tab.fields[index].1;
+        self.copy(field.label.clone(), field.value.clone());
     }
 }
 
@@ -315,6 +334,7 @@ impl BottomPaneView for StatusView {
 
     fn handle_key_event(&mut self, key: KeyEvent) {
         self.footer_click.reset();
+        self.reset_field_click();
         let count = StatusReport::TAB_TITLES.len();
         match self.keys.action_for(key) {
             Some(ListAction::MoveLeft) => {
@@ -329,8 +349,7 @@ impl BottomPaneView for StatusView {
                 if key.kind == KeyEventKind::Press
                     && let Some(index) = self.viewport.get_mut().reconcile(tab)
                 {
-                    let field = &tab.fields[index].1;
-                    self.copy(field.label.clone(), field.value.clone());
+                    self.copy_field(tab, index);
                 }
             }
             Some(action) => {
@@ -358,12 +377,20 @@ impl BottomPaneView for StatusView {
     }
 
     fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
-        self.tab_hits.hover_area(point).or_else(|| {
-            self.footer_hits
-                .borrow()
-                .iter()
-                .find_map(|(_, area)| area.contains(point).then_some(*area))
-        })
+        self.tab_hits
+            .hover_area(point)
+            .or_else(|| {
+                self.footer_hits
+                    .borrow()
+                    .iter()
+                    .find_map(|(_, area)| area.contains(point).then_some(*area))
+            })
+            .or_else(|| {
+                self.field_hits
+                    .borrow()
+                    .iter()
+                    .find_map(|(_, area)| area.contains(point).then_some(*area))
+            })
     }
 
     fn handle_mouse(&mut self, event: MouseEvent) -> bool {
@@ -371,6 +398,7 @@ impl BottomPaneView for StatusView {
             let tab = &self.tab_reports(self.width.get())[self.tab];
             self.viewport.get_mut().scroll(tab, rows.into());
             self.footer_click.reset();
+            self.reset_field_click();
             return true;
         }
         match self.tab_hits.handle_mouse(event) {
@@ -382,7 +410,7 @@ impl BottomPaneView for StatusView {
             PointerOutcome::Ignored => {}
         }
         let hits = &self.footer_hits;
-        match self.footer_click.handle(event, |column, row| {
+        match self.footer_click.handle_same_target(event, |column, row| {
             let point = Position::new(column, row);
             hits.borrow()
                 .iter()
@@ -391,11 +419,32 @@ impl BottomPaneView for StatusView {
             PointerOutcome::Clicked(binding) => {
                 let (code, modifiers) = binding.parts();
                 self.handle_key_event(KeyEvent::new(code, modifiers));
-                true
+                return true;
             }
-            PointerOutcome::Consumed => true,
-            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => return true,
+            PointerOutcome::Ignored => {}
         }
+        let hits = self.field_hits.get_mut();
+        let hit_at = |column, row| {
+            let point = Position::new(column, row);
+            hits.iter().position(|(_, area)| area.contains(point))
+        };
+        let outcome = self.field_click.handle_same_target(event, hit_at);
+        if matches!(event.kind, MouseEventKind::Down(_)) {
+            self.pressed_field = hit_at(event.column, event.row).map(|index| hits[index].0.clone());
+        }
+        if matches!(event.kind, MouseEventKind::Up(_)) {
+            let pressed_field = self.pressed_field.take();
+            if let PointerOutcome::Clicked(index) = outcome
+                && let Some(id) = pressed_field.filter(|id| id == &hits[index].0)
+            {
+                let tab = &self.tab_reports(self.width.get())[self.tab];
+                if let Some(index) = self.viewport.get_mut().select_field(tab, &id) {
+                    self.copy_field(tab, index);
+                }
+            }
+        }
+        outcome != PointerOutcome::Ignored
     }
 
     fn prefer_esc_to_handle_key_event(&self) -> bool {
@@ -421,6 +470,7 @@ impl Renderable for StatusView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         self.tab_hits.record(Vec::new());
         self.footer_hits.borrow_mut().clear();
+        self.field_hits.borrow_mut().clear();
         self.body.set(Rect::default());
         if area.is_empty() {
             return;
@@ -457,6 +507,23 @@ impl Renderable for StatusView {
         viewport.height = usize::from(height);
         let selected = viewport.reconcile(tab).map(|index| &tab.fields[index].0);
         let offset = viewport.offset;
+        self.field_hits
+            .borrow_mut()
+            .extend(tab.fields.iter().filter_map(|(range, field)| {
+                let start = range.start.max(offset);
+                let end = range.end.min(offset + usize::from(height));
+                (start < end).then(|| {
+                    (
+                        field.id.clone(),
+                        Rect::new(
+                            inner.x,
+                            body_y + (start - offset) as u16,
+                            inner.width,
+                            (end - start) as u16,
+                        ),
+                    )
+                })
+            }));
         for (y, line) in (body_y..body_y + height).zip(tab.lines.iter().skip(offset)) {
             let row = Rect::new(inner.x, y, inner.width, 1);
             Widget::render(line, row, buf);

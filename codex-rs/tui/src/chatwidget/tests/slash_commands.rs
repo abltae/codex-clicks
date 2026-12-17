@@ -1939,6 +1939,7 @@ async fn mouse_status_tabs_and_footer_reuse_report_actions() {
 
     let (mut chat, mut rx, _op_rx) = make_chatwidget_manual(Some("gpt-5.5")).await;
     chat.local_settings.tui.mouse_clicks = true;
+    let directory = chat.config.cwd.display().to_string();
     chat.dispatch_command(SlashCommand::Status);
     let click = |chat: &mut ChatWidget, label: &str| {
         let area = Rect::new(0, 0, 100, chat.desired_height(100));
@@ -1957,9 +1958,10 @@ async fn mouse_status_tabs_and_footer_reuse_report_actions() {
             chat.mouse_hover_area((column, row).into()).is_some(),
             "{label:?} at ({column}, {row}) has no hit"
         );
-        for kind in [
-            MouseEventKind::Down(MouseButton::Left),
-            MouseEventKind::Up(MouseButton::Left),
+        let release_column = column + u16::from(label == "Directory");
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), column),
+            (MouseEventKind::Up(MouseButton::Left), release_column),
         ] {
             assert!(chat.handle_view_mouse(MouseEvent {
                 kind,
@@ -1971,6 +1973,8 @@ async fn mouse_status_tabs_and_footer_reuse_report_actions() {
     };
     click(&mut chat, "Configuration");
     assert!(render_bottom_popup(&chat, 100).contains("Directory"));
+    click(&mut chat, "Directory");
+    assert_matches!(rx.try_recv(), Ok(AppEvent::CopySelection { text, label, .. }) if text.as_ref() == directory && label == "Directory");
     click(&mut chat, "copy all");
     assert_matches!(rx.try_recv(), Ok(AppEvent::CopySelection { label, .. }) if label == "Whole status");
     click(&mut chat, "close");

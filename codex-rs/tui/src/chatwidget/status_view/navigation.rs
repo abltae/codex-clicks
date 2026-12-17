@@ -14,6 +14,11 @@ pub(super) struct Viewport {
 }
 
 impl Viewport {
+    pub(super) fn select_field(&mut self, tab: &StatusTab, id: &StatusFieldId) -> Option<usize> {
+        self.selected = Some(id.clone());
+        self.reconcile(tab)
+    }
+
     pub(super) fn reset(&mut self) {
         self.selected = None;
         self.offset = 0;
