@@ -15,6 +15,7 @@ use crate::terminal_palette::rgb_color;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyModifiers;
 use crossterm::event::ModifierKeyCode::*;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 use ratatui::style::Style;
 use ratatui::style::Styled;
@@ -141,7 +142,8 @@ fn keyboard_styles() -> [Style; 4] {
 #[derive(Default)]
 struct Row {
     faces: Line<'static>,
-    labels: Vec<(usize, String)>,
+    labels: Vec<(KeyCode, usize, String)>,
+    caps: Vec<(KeyCode, u16, u16)>,
 }
 
 fn cap(
@@ -170,9 +172,11 @@ fn cap(
     };
     let face_width = width - 1;
     if let Some(action) = action {
+        row.caps
+            .push((code, row.faces.width() as u16 + 2, face_width as u16));
         let label_width = label.chars().count();
         let anchor = row.faces.width() + (face_width - label_width) / 2 + label_width / 2;
-        row.labels.push((anchor, action));
+        row.labels.push((code, anchor, action));
     }
     row.faces
         .push_span(format!("{label:^face_width$}").set_style(style));
@@ -189,10 +193,12 @@ fn framed(content: Line<'static>, panel: Style, frame: Style, geometry: Geometry
 }
 
 fn leaders(
-    mut pending: Vec<(usize, String)>,
+    mut pending: Vec<(KeyCode, usize, String)>,
     panel: Style,
     frame: Style,
     geometry: Geometry,
+    first_y: u16,
+    hits: &mut Vec<(KeyCode, Rect)>,
 ) -> Option<Vec<Line<'static>>> {
     let inner_width = geometry.inner_width();
     let accent = accent_color_on(panel.bg);
@@ -204,7 +210,7 @@ fn leaders(
         let mut anchors = pending.into_iter().peekable();
         let mut remaining = Vec::new();
         let mut lane = Line::default();
-        while let Some((anchor, label)) = anchors.next() {
+        while let Some((code, anchor, label)) = anchors.next() {
             let width = Span::raw(&label).width() + 4;
             let previous_end = lane.width();
             let start = [Some(anchor), anchor.checked_sub(width - 1)]
@@ -214,10 +220,19 @@ fn leaders(
                     let end = start + width;
                     (previous_end == 0 || start > previous_end)
                         && end <= inner_width
-                        && anchors.peek().is_none_or(|(next, _)| end < *next)
+                        && anchors.peek().is_none_or(|(_, next, _)| end < *next)
                 });
             lane.push_span(" ".repeat(start.unwrap_or(anchor) - previous_end));
             if let Some(start) = start {
+                hits.push((
+                    code,
+                    Rect::new(
+                        (start + 2 + if start == anchor { 4 } else { 0 }) as u16,
+                        first_y + lines.len() as u16,
+                        (width - 4) as u16,
+                        1,
+                    ),
+                ));
                 let spans = if start == anchor {
                     ["└── ".fg(accent), label.into()]
                 } else {
@@ -226,7 +241,7 @@ fn leaders(
                 lane.extend(spans);
             } else {
                 lane.push_span("│".fg(accent));
-                remaining.push((anchor, label));
+                remaining.push((code, anchor, label));
             }
         }
         if remaining.len() == count {
@@ -246,6 +261,7 @@ pub(super) fn lines(
     actions: &mut HashMap<KeyCode, String>,
     layers: ModifierLayers,
     geometry: Geometry,
+    hits: &mut Vec<(KeyCode, Rect)>,
 ) -> Option<Vec<Line<'static>>> {
     let styles = keyboard_styles();
     let [panel, frame, _, _] = styles;
@@ -373,9 +389,14 @@ pub(super) fn lines(
                 cap(&mut row, key, actions, layers, &styles, geometry);
             }
         }
+        hits.extend(
+            row.caps
+                .into_iter()
+                .map(|(code, x, width)| (code, Rect::new(x, lines.len() as u16, width, 1))),
+        );
         lines.push(framed(row.faces, panel, frame, geometry));
         let empty = row.labels.is_empty();
-        let lanes = leaders(row.labels, panel, frame, geometry)?;
+        let lanes = leaders(row.labels, panel, frame, geometry, lines.len() as u16, hits)?;
         extra_lanes += lanes.len().saturating_sub(1);
         if empty {
             spacers.push(lines.len());
@@ -388,6 +409,12 @@ pub(super) fn lines(
     // Reuse otherwise empty key-row spacing when callouts need extra lanes.
     for index in spacers.into_iter().rev().take(extra_lanes) {
         lines.remove(index);
+        for (_, area) in hits
+            .iter_mut()
+            .filter(|(_, area)| usize::from(area.y) > index)
+        {
+            area.y -= 1;
+        }
     }
     lines.push(Line::from(format!("└{rail}┘").set_style(frame)));
     Some(lines)

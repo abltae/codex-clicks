@@ -58,7 +58,8 @@ impl App {
     pub(super) fn control_hover_pointer(&self, tui: &Tui) -> Option<MouseEvent> {
         tui.link_hover.mouse.filter(|mouse| {
             tui.link_hover.controls
-                && tui.is_owned_screen()
+                && (tui.is_owned_screen()
+                    || tui.is_alt_screen_enabled() && self.scrollback_cycle_pending())
                 && self.overlay.is_none()
                 && !tui.shortcut_hud_contains(*mouse)
                 && self.pane_resize.is_none()

@@ -63,6 +63,51 @@ fn mouse_guide_records_actions_in_the_painted_list() {
     }));
 }
 
+#[test]
+fn mouse_guide_targets_follow_the_painted_view_and_diagram() {
+    use crate::bottom_pane::FooterAction;
+    use crate::bottom_pane::footer_mouse::FooterPointer;
+    use ratatui::buffer::Buffer;
+    use ratatui::layout::Rect;
+
+    let mut props = props();
+    let keys = props.key_hints.shortcut_guide;
+    let view_key = FooterAction::Shortcut(key_hint::plain(keys.view.unwrap()).into());
+    let commands = FooterAction::GuideShortcut(key_hint::plain(KeyCode::Char('/')).into());
+    for view in [
+        ShortcutView::List,
+        ShortcutView::Keyboard(ModifierLayers::default()),
+    ] {
+        let area = Rect::new(2, 3, 100, 26);
+        let mut buffer = Buffer::empty(area);
+        let pointer = FooterPointer::default();
+        props.mode = FooterMode::ShortcutOverlay(view);
+        super::render(&props, area, &mut buffer, Some(&pointer));
+        let hits_for = |action| {
+            let mut hits = area
+                .positions()
+                .filter_map(|point| {
+                    pointer
+                        .target_at(point)
+                        .filter(|(target, hit)| *target == action && point.x == hit.x)
+                        .map(|(_, hit)| hit)
+                })
+                .collect::<Vec<_>>();
+            hits.dedup();
+            hits
+        };
+        assert_eq!(hits_for(view_key).len(), 1);
+        assert_eq!(
+            hits_for(commands).len(),
+            if matches!(view, ShortcutView::Keyboard(_)) {
+                2
+            } else {
+                1
+            }
+        );
+    }
+}
+
 fn snapshot(name: &str, width: u16, height: Option<u16>, props: &FooterProps) {
     let inner_width = width - FOOTER_INDENT_COLS as u16;
     let measured_lines = lines(props, inner_width);

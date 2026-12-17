@@ -19,7 +19,8 @@ My fork of the [OpenAI Codex CLI](https://github.com/openai/codex) adds mouse cl
 - Scroll with the wheel, drag the scrollbar thumb, or click the track, arrows, and `↑/↓ N more` rows.
 - Expand or collapse tool results in the transcript, and click a previous session in `/resume` or `/fork`.
 - Click transcript search and selection shortcuts, and use the displayed path, link, and navigation controls in the sidebar document reader or chooser.
-- Click actions in the shortcut guide’s list to run them, or use the same row and footer controls in the docked and undocked Agents views.
+- Click actions in the shortcut guide’s list or keyboard diagram, and click the guide’s view and modifier controls. Open **Shortcuts** from a draft to send or queue it directly from the guide.
+- Use the same row and footer controls in the docked and undocked Agents views, or click **Esc to cancel** while switching chats in scrollback.
 
 ## Demo
 

@@ -82,6 +82,11 @@ impl BottomPane {
             return PointerOutcome::Ignored;
         }
         let footer = self.composer.footer_pointer.handle(event);
+        if footer == PointerOutcome::Clicked(FooterAction::OpenGuide) {
+            self.composer.open_shortcut_guide();
+            self.frame_requester.schedule_frame();
+            return PointerOutcome::Consumed;
+        }
         if footer == PointerOutcome::Clicked(FooterAction::OpenAgents) {
             self.composer.open_agents_navigation();
             return PointerOutcome::Consumed;

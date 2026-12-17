@@ -3,6 +3,7 @@
 #![cfg(test)]
 
 use super::*;
+use crate::app::owned_transcript::tests::mouse;
 use crate::app::session_lifecycle::ThreadAttachPresentation;
 use crate::app_event::AgentsOverviewAction;
 use crate::app_server_session::AppServerSessionEvent;
@@ -13,6 +14,8 @@ use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::TurnStartParams;
 use codex_app_server_protocol::TurnStartResponse;
 use core_test_support::responses;
+use crossterm::event::MouseButton;
+use crossterm::event::MouseEventKind;
 use pretty_assertions::assert_eq;
 
 /// Captures one real model request and waits until its turn can be inherited by a fork.
@@ -671,8 +674,25 @@ async fn pending_scrollback_switch_keeps_pasted_input_in_the_source_draft() -> R
       Switching chats… · esc to cancel
     ");
 
-    boxed_future!(app.handle_tui_event(&mut tui, &mut server, TuiEvent::Key(KeyCode::Esc.into())))
-        .await?;
+    let hit = tui
+        .terminal
+        .previous_buffer()
+        .area
+        .positions()
+        .find_map(|point| {
+            app.chat_widget
+                .mouse_hover_area(point)
+                .filter(|hit| tui.terminal.previous_buffer()[(hit.x, hit.y)].symbol() == "e")
+        })
+        .expect("painted scrollback cancellation");
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), hit.x),
+        (MouseEventKind::Up(MouseButton::Left), hit.x + 1),
+    ] {
+        boxed_future!(app.handle_tui_event(&mut tui, &mut server, mouse(kind, column, hit.y)))
+            .await?;
+    }
+    assert!(!app.scrollback_cycle_pending());
     loop {
         let event = app
             .saved_openings

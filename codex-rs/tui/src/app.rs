@@ -1028,7 +1028,8 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         if let TuiEvent::Mouse(mouse) = event
-            && tui.is_owned_screen()
+            && (tui.is_owned_screen()
+                || tui.is_alt_screen_enabled() && self.scrollback_cycle_pending())
             && self.overlay.is_none()
             && !self.workspace_center_owns_input()
             && !self.reconnect.offline
@@ -1724,6 +1725,13 @@ impl App {
         if tui.is_owned_screen() {
             return self.render_owned_frame(tui, screen_size, preserve_pet);
         }
+        let cycle_mouse = self.overlay.is_none()
+            && self.scrollback_cycle_pending()
+            && self.chat_widget.mouse_clicks_enabled();
+        tui.set_scrollback_mouse_capture(cycle_mouse)?;
+        let cycle_pointer = cycle_mouse
+            .then(|| self.control_hover_pointer(tui))
+            .flatten();
         self.prepare_frame_images(tui);
         self.chat_widget
             .empty_state_animation
@@ -1763,6 +1771,11 @@ impl App {
                 rendered_area = area;
                 let widget_area = frame.area();
                 chat_widget.render(widget_area, frame.buffer);
+                if let Some(hit) = self.control_hover_area(cycle_pointer) {
+                    frame
+                        .buffer
+                        .set_style(hit, crate::style::control_hover_style());
+                }
                 if let Some(previews) = &self.chat_widget.composer_images {
                     frame.image_placements = previews.placements.take();
                 }

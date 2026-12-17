@@ -279,12 +279,16 @@ impl super::ChatComposer {
     }
 
     pub(in crate::bottom_pane) fn handle_shortcut_view_key(&mut self, key: KeyEvent) -> bool {
-        let can_switch = self.is_empty() && !self.toggle_shortcuts_keys.is_pressed(key);
+        let can_switch = !self.toggle_shortcuts_keys.is_pressed(key);
         let props = self.footer_props();
         let FooterMode::ShortcutOverlay(view) = &mut self.footer.mode else {
             return false;
         };
         can_switch && view.handle_key(key, &props)
+    }
+
+    pub(in crate::bottom_pane) fn open_shortcut_guide(&mut self) {
+        self.footer.mode = FooterMode::ShortcutOverlay(ShortcutView::List);
     }
 
     pub(super) fn shortcuts_above_composer(&self, options: ComposerRenderOptions<'_>) -> bool {

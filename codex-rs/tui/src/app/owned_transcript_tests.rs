@@ -2564,6 +2564,63 @@ async fn mouse_transcript_find_footer_cancels_search() -> Result<()> {
 }
 
 #[tokio::test]
+async fn mouse_shortcut_guide_sends_and_queues_current_draft() -> Result<()> {
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    let size = tui.terminal.size()?;
+    for (draft, label, queue) in [
+        ("send this draft", "Send message", false),
+        ("queue this draft", "Queue message", true),
+    ] {
+        let (mut app, _events, mut ops) = make_test_app_with_channels().await;
+        if !queue {
+            attach_thread(&mut app, ThreadId::new());
+        }
+        let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+        app.chat_widget
+            .set_queue_submissions_until_session_configured(queue);
+        app.handle_tui_event(&mut tui, &mut server, TuiEvent::Paste(draft.into()))
+            .await?;
+        for label in ["Shortcuts", label] {
+            app.render_owned_transcript(&mut tui, size)?;
+            let buffer = tui.terminal.previous_buffer();
+            let mut target = None;
+            for row in buffer.area.rows() {
+                let text: String = row
+                    .positions()
+                    .map(|point| buffer[point].symbol())
+                    .collect();
+                if let Some((byte_offset, _)) = text.match_indices(label).next() {
+                    use unicode_width::UnicodeWidthStr;
+                    let x = row.x + text[..byte_offset].width() as u16;
+                    target = app
+                        .chat_widget
+                        .mouse_hover_area(ratatui::layout::Position::new(x, row.y));
+                    break;
+                }
+            }
+            let target = target.unwrap_or_else(|| panic!("no painted target for {label}"));
+            for (kind, x) in [(Down(Left), target.x), (Up(Left), target.x + 1)] {
+                app.handle_tui_event(&mut tui, &mut server, mouse(kind, x, target.y))
+                    .await?;
+            }
+        }
+        assert_eq!(app.chat_widget.composer_text_with_pending(), "");
+        if queue {
+            assert_eq!(app.chat_widget.queued_user_message_texts(), [draft]);
+        } else {
+            assert!(
+                std::iter::from_fn(|| ops.try_recv().ok())
+                    .any(|op| matches!(op, AppCommand::UserTurn { .. }))
+            );
+        }
+        server.shutdown().await?;
+    }
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn mouse_hover_repaints_picker_rows_and_keyboard_clears_them() -> Result<()> {
     use crate::bottom_pane::SelectionItem;
     use crate::bottom_pane::SelectionViewParams;

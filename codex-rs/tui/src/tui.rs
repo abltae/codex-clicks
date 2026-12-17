@@ -952,6 +952,19 @@ impl Tui {
         }
     }
 
+    pub(crate) fn set_scrollback_mouse_capture(&mut self, enabled: bool) -> Result<()> {
+        if self.is_alt_screen_active() {
+            return Ok(());
+        }
+        let enabled = enabled && self.alt_screen_enabled;
+        if enabled && !ALTERNATE_SCREEN.is_mouse_active() {
+            ALTERNATE_SCREEN.configure_input(self.terminal.backend_mut(), true)?;
+        } else if !enabled && ALTERNATE_SCREEN.is_mouse_active() {
+            ALTERNATE_SCREEN.release_input(self.terminal.backend_mut())?;
+        }
+        Ok(())
+    }
+
     // Nested screens such as /resume retain the capture request across draws.
     // Apply a new mouse policy even if the screen never changes its request.
     fn refresh_mouse_policy(&mut self) -> Result<()> {

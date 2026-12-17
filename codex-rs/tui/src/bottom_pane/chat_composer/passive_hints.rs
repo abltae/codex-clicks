@@ -394,6 +394,17 @@ impl ChatComposer {
             } else if empty && let Some(key) = self.footer.toggle_shortcuts_key {
                 hints.add_action(Shortcuts, [shortcut(key, " for shortcuts")], key);
             }
+            if !empty
+                && can_type
+                && !self.popups.pointer.clicks_disabled
+                && self.footer.toggle_shortcuts_key.is_some()
+            {
+                hints.add_label(
+                    Shortcuts,
+                    [Line::from("Shortcuts".bold())],
+                    Some(FooterAction::OpenGuide),
+                );
+            }
         }
         let show_warning = self.show_warning_notice(options);
         if !self.footer.status_line_enabled

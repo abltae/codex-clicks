@@ -4058,9 +4058,9 @@ impl ChatComposer {
 
     /// Handle empty-prompt agents navigation and shortcut guide toggling or dismissal.
     ///
-    /// This only toggles when the composer is empty and no paste burst is in
-    /// progress, so typing/pasting `?` still inserts text instead of opening
-    /// help. The bound key list intentionally supports terminal-variant
+    /// The keyboard only opens the guide on an empty draft outside a paste burst,
+    /// so typing/pasting `?` still inserts text. The mouse can open it with a
+    /// draft; Escape dismisses either way. The bound key list supports terminal-variant
     /// modifier reporting (for example `?` vs `shift-?`).
     fn handle_empty_prompt_shortcut(&mut self, key_event: &KeyEvent) -> bool {
         if self.shortcut_overlay_visible() && key_hint::plain(KeyCode::Esc).is_press(*key_event) {

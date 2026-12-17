@@ -49,7 +49,7 @@ impl ShortcutGuideKeys {
             context == KeymapContext::Pager || context.overlaps(KeymapContext::Composer)
         };
         let is_free = |key| {
-            // The guide opens on an empty draft, so queue has nothing to send.
+            // While the guide is open, its view switch takes precedence over queue.
             !crate::keymap::keymap_action_ids().any(|id| {
                 conflicts(id.context)
                     && (id.context != KeymapContext::Composer || id.action != "queue")
@@ -320,6 +320,15 @@ pub(super) fn lines(props: &FooterProps, width: u16) -> Vec<Line<'static>> {
 }
 
 fn guide_lines(props: &FooterProps, width: u16, height: usize) -> Vec<Line<'static>> {
+    layout_guide(props, width, height, &mut Vec::new())
+}
+
+fn layout_guide(
+    props: &FooterProps,
+    width: u16,
+    height: usize,
+    hits: &mut Vec<(super::FooterAction, Rect)>,
+) -> Vec<Line<'static>> {
     let FooterMode::ShortcutOverlay(view) = props.mode else {
         return Vec::new();
     };
@@ -387,7 +396,8 @@ fn guide_lines(props: &FooterProps, width: u16, height: usize) -> Vec<Line<'stat
         ];
         for geometry in geometries.into_iter().flatten() {
             let mut actions = actions.clone();
-            let Some(diagram) = keyboard::lines(&mut actions, layers, geometry) else {
+            let mut caps = Vec::new();
+            let Some(diagram) = keyboard::lines(&mut actions, layers, geometry, &mut caps) else {
                 continue;
             };
             let mut title = heading.clone();
@@ -403,6 +413,7 @@ fn guide_lines(props: &FooterProps, width: u16, height: usize) -> Vec<Line<'stat
                 title.push_span(" · More keys in list".set_style(secondary_text_style()));
             }
             let mut result = word_wrap_lines([title], width_usize);
+            let diagram_top = result.len() as u16;
             result.extend(diagram);
             if empty {
                 result.push(Line::from(
@@ -410,6 +421,26 @@ fn guide_lines(props: &FooterProps, width: u16, height: usize) -> Vec<Line<'stat
                 ));
             }
             if result.len() + footer.len() <= height {
+                for (code, mut area) in caps {
+                    let mut bindings = groups
+                        .iter()
+                        .flat_map(|(_, entries)| entries)
+                        .flat_map(|entry| entry.keys.into_iter().flatten())
+                        .filter(|&hint| key_position(hint) == (code, layer));
+                    if let Some(first) = bindings.next() {
+                        let action = if bindings.any(|hint| hint != first) {
+                            keys.view.map(|key| {
+                                super::FooterAction::Shortcut(key_hint::plain(key).into())
+                            })
+                        } else {
+                            Some(super::FooterAction::GuideShortcut(first))
+                        };
+                        if let Some(action) = action {
+                            area.y += diagram_top;
+                            hits.push((action, area));
+                        }
+                    }
+                }
                 result.extend(footer);
                 return result;
             }
@@ -492,7 +523,8 @@ pub(super) fn render(
     buf: &mut Buffer,
     pointer: Option<&super::footer_mouse::FooterPointer>,
 ) {
-    let mut lines = guide_lines(props, area.width, usize::from(area.height));
+    let mut hits = Vec::new();
+    let mut lines = layout_guide(props, area.width, usize::from(area.height), &mut hits);
     let height = usize::from(area.height);
     if lines.len() > height && height > 0 {
         let mut footer = footer_lines(usize::from(area.width.max(/*other*/ 1)));
@@ -505,12 +537,42 @@ pub(super) fn render(
         lines.extend(footer);
     }
     if let Some(pointer) = pointer {
+        for (action, hit) in hits {
+            pointer.record(
+                action,
+                Rect::new(area.x + hit.x, area.y + hit.y, hit.width, 1),
+            );
+        }
         let entries = bindings(props);
         for (line, row) in lines.iter().zip(area.rows()) {
             let mut x = 0;
             for (index, span) in line.spans.iter().enumerate() {
                 let start = x;
                 x += span.width();
+                let keys = props.key_hints.shortcut_guide;
+                let control = [
+                    (keys.view, "Keyboard"),
+                    (keys.view, "List"),
+                    (keys.layer, "Change"),
+                ]
+                .into_iter()
+                .find_map(|(key, label)| {
+                    let key = key?;
+                    span.content
+                        .trim()
+                        .trim_start_matches('·')
+                        .trim()
+                        .starts_with(&format!("{key}: {label}"))
+                        .then_some(key)
+                });
+                if let Some(key) = control {
+                    pointer.record(
+                        super::FooterAction::Shortcut(key_hint::plain(key).into()),
+                        Rect::new(row.x + start as u16, row.y, span.width() as u16, 1)
+                            .intersection(row),
+                    );
+                    continue;
+                }
                 if span.style.fg != Some(accent_color()) || x > usize::from(row.width) {
                     continue;
                 }
@@ -541,9 +603,6 @@ pub(super) fn render(
                 else {
                     continue;
                 };
-                if matches!(entry.action, "Send message" | "Queue message") {
-                    continue;
-                }
                 let mut offset = start;
                 let mut keys = entry.keys.into_iter().flatten().peekable();
                 while let Some(key) = keys.next() {
