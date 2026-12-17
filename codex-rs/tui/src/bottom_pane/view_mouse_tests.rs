@@ -88,6 +88,80 @@ fn mouse_footer_replays_only_a_matching_painted_hint() {
 }
 
 #[test]
+fn mouse_footer_opens_agents_from_the_painted_hint() {
+    let (tx, mut rx) = unbounded_channel();
+    let mut pane = test_pane(AppEventSender::new(tx));
+    pane.enable_agents_navigation();
+    let area = Rect::new(0, 0, 90, 10);
+    pane.render(area, &mut Buffer::empty(area));
+    let hit = area
+        .positions()
+        .find_map(|point| {
+            pane.composer
+                .footer_pointer
+                .target_at(point)
+                .and_then(|(action, rect)| (action == FooterAction::OpenAgents).then_some(rect))
+        })
+        .unwrap();
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(MouseEventKind::Down(MouseButton::Left), hit.x, hit.y)),
+        PointerOutcome::Consumed
+    );
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            hit.x + 1,
+            hit.y
+        )),
+        PointerOutcome::Consumed
+    );
+    assert!(
+        std::iter::from_fn(|| rx.try_recv().ok())
+            .any(|event| matches!(event, AppEvent::OpenAgentsOverview))
+    );
+}
+
+#[test]
+fn mouse_footer_interrupt_replays_across_wrapped_preview_rows() {
+    let (tx, _rx) = unbounded_channel();
+    let mut pane = test_pane(AppEventSender::new(tx));
+    pane.pending_input_preview
+        .pending_steers
+        .push("next message".into());
+    let area = Rect::new(6, 3, 32, 12);
+    let mut buffer = Buffer::empty(area);
+    pane.pending_input_preview.render(area, &mut buffer);
+    let hits: Vec<_> = area
+        .rows()
+        .filter_map(|row| {
+            row.positions()
+                .find_map(|point| pane.mouse_hover_area(point))
+        })
+        .collect();
+    assert!(hits.len() > 1, "{hits:?}");
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(
+            MouseEventKind::Down(MouseButton::Left),
+            hits[0].x,
+            hits[0].y
+        )),
+        PointerOutcome::Consumed
+    );
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(
+            MouseEventKind::Up(MouseButton::Left),
+            hits[1].x,
+            hits[1].y
+        )),
+        PointerOutcome::Clicked(FooterAction::Shortcut(
+            crate::key_hint::plain(crossterm::event::KeyCode::Esc).into()
+        ))
+    );
+    pane.set_mouse_clicks_enabled(false);
+    assert_eq!(pane.mouse_hover_area((hits[0].x, hits[0].y).into()), None);
+}
+
+#[test]
 fn routes_pointer_events_to_the_top_view_only() {
     let (tx, _rx) = unbounded_channel();
     let mut pane = test_pane(AppEventSender::new(tx));

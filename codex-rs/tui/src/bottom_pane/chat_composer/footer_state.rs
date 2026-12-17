@@ -9,7 +9,7 @@
 //! A pending quit contributes a derived release hint without changing stored footer state.
 //! Warning notices use the passive hint row, including while typing, and yield to input controls.
 //! Only the two base composer modes opt into fresh-thread decoration; queries and help do not.
-//! Shortcut help occupies the space above the composer and keeps its close hint on the final row.
+//! Shortcut help occupies the space above the composer and keeps its clickable close hint on the final row.
 //! Passive transcript hints retain the shortcuts entry when it fits beside the complete hint.
 
 use std::time::Instant;
@@ -352,6 +352,7 @@ impl super::ChatComposer {
         {
             *line = flash.line.clone();
         }
+        let last_row = text.lines.len().saturating_sub(1) as u16;
         if !footer.is_interactive
             && !self.footer.flash_visible()
             && self.footer_mode() == FooterMode::ComposerEmpty
@@ -366,6 +367,16 @@ impl super::ChatComposer {
             shortcuts.extend(key.spans());
             shortcuts.push_span(" shortcuts".set_style(secondary_text_style()));
             if line.width() + shortcuts.width() <= usize::from(hint_area.width) {
+                let separator_width = if line.width() > 0 { 3 } else { 0 };
+                self.footer_pointer.record(
+                    crate::bottom_pane::FooterAction::Shortcut(key),
+                    Rect::new(
+                        hint_area.x + (line.width() + separator_width) as u16,
+                        hint_area.y + last_row,
+                        (shortcuts.width() - separator_width) as u16,
+                        1,
+                    ),
+                );
                 line.extend(shortcuts.spans);
             }
         }

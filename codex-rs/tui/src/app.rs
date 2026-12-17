@@ -1081,9 +1081,9 @@ impl App {
             }
         }
         if let TuiEvent::Mouse(mouse) = &event
-            && self.handle_workspace_mouse(tui, *mouse)
+            && let Some(result) = self.handle_workspace_mouse(tui, app_server, *mouse).await?
         {
-            return Ok(AppRunControl::Continue);
+            return Ok(result);
         }
         if matches!(&event, TuiEvent::Key(_)) && self.copy_composer_selection(tui, &event) {
             return Ok(AppRunControl::Continue);

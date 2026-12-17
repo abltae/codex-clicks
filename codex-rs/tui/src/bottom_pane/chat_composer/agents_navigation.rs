@@ -29,11 +29,18 @@ impl ChatComposer {
     pub(super) fn handle_agents_navigation(&mut self, key: KeyEvent) -> bool {
         if key.kind == KeyEventKind::Press
             && key_hint::plain(KeyCode::Left).is_press(key)
-            && self.agents_navigation_available()
+            && self.open_agents_navigation()
         {
-            self.app_event_tx.send(AppEvent::OpenAgentsOverview);
             return true;
         }
         false
+    }
+
+    pub(in crate::bottom_pane) fn open_agents_navigation(&self) -> bool {
+        if !self.agents_navigation_available() {
+            return false;
+        }
+        self.app_event_tx.send(AppEvent::OpenAgentsOverview);
+        true
     }
 }

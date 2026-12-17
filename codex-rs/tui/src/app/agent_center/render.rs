@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::bottom_pane::render_filled_tab_bar;
-use crate::footer_hint::Hint;
+use crate::footer_hint::HintLine;
 use crate::footer_hint::shortcut;
 use crate::line_truncation::truncate_line_with_ellipsis_if_overflow;
 use crate::motion::LOADING_FRAME_INTERVAL;
@@ -28,6 +28,24 @@ pub(super) fn line(text: impl Into<Line<'static>>, area: Rect, buf: &mut Buffer)
         truncate_line_with_ellipsis_if_overflow(text.into(), usize::from(area.width))
             .render(row(area, /*offset*/ 0, /*height*/ 1), buf);
     }
+}
+
+fn shortcut_hits(
+    keys: Vec<ShortcutHint>,
+    area: Rect,
+) -> impl Iterator<Item = (ShortcutHint, Rect)> {
+    let count = keys.len();
+    let mut x = area.x;
+    keys.into_iter().enumerate().map(move |(index, key)| {
+        let width = if index + 1 == count {
+            area.right() - x
+        } else {
+            key.display_label().width() as u16
+        };
+        let target = Rect::new(x, area.y, width, 1);
+        x = x.saturating_add(width).saturating_add(1);
+        (key, target)
+    })
 }
 
 fn visible_suffix(input: &str, available: usize) -> &str {
@@ -164,11 +182,12 @@ impl Renderable for AgentsOverviewView {
         }
         let mut state = self.state();
         state.row_hits.clear();
+        state.shortcut_hits.clear();
         let header_active = self.hint_focus.is_active() && !help;
-        let filter_keys = if header_active && !state.editing_metadata() {
-            self.center_filter_hint()
+        let filter_hints = if header_active && !state.editing_metadata() {
+            self.center_filter_hints()
         } else {
-            String::new()
+            Vec::new()
         };
         const DIRECTORY: &str = "Directory";
         let grouping = match state.grouping {
@@ -204,9 +223,21 @@ impl Renderable for AgentsOverviewView {
         };
         if header_active
             && !state.task_actions_blocked()
-            && hint.is_some_and(|hint| self.editing_allows_hint(&state, hint))
+            && let Some(hint) = hint.filter(|hint| self.editing_allows_hint(&state, *hint))
             && title.width() + group_label.width() + key.width() <= width
         {
+            let area = inset(layout.header);
+            if !area.is_empty() {
+                state.shortcut_hits.push((
+                    hint,
+                    Rect::new(
+                        area.x + (title.width() + group_label.width() + 2) as u16,
+                        area.y,
+                        (key.width() - 2) as u16,
+                        1,
+                    ),
+                ));
+            }
             group_label.push_str(&key);
         }
         line(
@@ -227,14 +258,23 @@ impl Renderable for AgentsOverviewView {
             })
             .collect::<Vec<_>>();
         let mut tabs = inset(row(layout.header, /*offset*/ 1, /*height*/ 1));
-        if tabs.width >= 80 && !filter_keys.is_empty() {
+        if tabs.width >= 80 && !filter_hints.is_empty() {
+            let filter_keys = filter_hints
+                .iter()
+                .copied()
+                .map(ShortcutHint::display_label)
+                .collect::<Vec<_>>()
+                .join("/");
             let filter_hint = shortcut(&filter_keys, "filter");
             let hint_width = filter_hint.width() as u16;
-            filter_hint.render(
-                Rect::new(tabs.right() - hint_width, tabs.y, hint_width, tabs.height),
-                buf,
-            );
-            tabs.width = tabs.width.saturating_sub(hint_width + 2);
+            if hint_width <= tabs.width && !tabs.is_empty() {
+                let area = Rect::new(tabs.right() - hint_width, tabs.y, hint_width, 1);
+                state
+                    .shortcut_hits
+                    .extend(shortcut_hits(filter_hints, area));
+                filter_hint.render(area, buf);
+                tabs.width = tabs.width.saturating_sub(hint_width + 2);
+            }
         }
         state.filter_hits = render_filled_tab_bar(
             &labels.iter().map(String::as_str).collect::<Vec<_>>(),
@@ -349,12 +389,43 @@ impl Renderable for AgentsOverviewView {
             );
         } else if let Some(notice) = notice.filter(|_| !help) {
             line(notice.dim(), footer, buf);
-        } else {
-            let hints = self
-                .center_footer_hints()
-                .into_iter()
-                .map(|(key, label)| Hint::key(key, label));
-            let row = self.hint_focus.render_row(hints, footer.width);
+        } else if self.hint_focus.is_active() {
+            let hints = self.center_footer_hints().into_iter().map(|(keys, label)| {
+                let display = keys
+                    .iter()
+                    .copied()
+                    .map(ShortcutHint::display_label)
+                    .collect::<Vec<_>>()
+                    .join("/");
+                (shortcut(&display, &label), Some(keys))
+            });
+            let row = HintLine::new(hints, footer.width);
+            if !footer.is_empty() {
+                self.state()
+                    .shortcut_hits
+                    .extend(row.targets.into_iter().flat_map(|(range, keys)| {
+                        shortcut_hits(
+                            keys,
+                            Rect::new(footer.x + range.start, footer.y, range.end - range.start, 1),
+                        )
+                    }));
+            }
+            line(row.line, footer, buf);
+        } else if let crate::footer_hint::HintFocus::Focusable(key, label) = self.hint_focus {
+            let row = HintLine::new(
+                [(shortcut(&key.display_label(), label), Some(key))],
+                footer.width,
+            );
+            if !footer.is_empty() {
+                self.state()
+                    .shortcut_hits
+                    .extend(row.targets.into_iter().map(|(range, key)| {
+                        (
+                            key,
+                            Rect::new(footer.x + range.start, footer.y, range.end - range.start, 1),
+                        )
+                    }));
+            }
             line(row.line, footer, buf);
         }
         if help {

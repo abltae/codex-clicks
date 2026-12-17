@@ -78,9 +78,14 @@ impl BottomPane {
         {
             self.composer.footer_pointer.reset();
             self.status_hint_click.reset();
+            self.pending_input_preview.reset_pointer();
             return PointerOutcome::Ignored;
         }
         let footer = self.composer.footer_pointer.handle(event);
+        if footer == PointerOutcome::Clicked(FooterAction::OpenAgents) {
+            self.composer.open_agents_navigation();
+            return PointerOutcome::Consumed;
+        }
         let status_hint = self
             .status_widget()
             .and_then(|status| status.painted_interrupt_hint.get());
@@ -92,7 +97,7 @@ impl BottomPane {
             return footer;
         }
         match status {
-            PointerOutcome::Ignored => PointerOutcome::Ignored,
+            PointerOutcome::Ignored => self.pending_input_preview.handle_interrupt_mouse(event),
             PointerOutcome::Consumed => PointerOutcome::Consumed,
             PointerOutcome::Clicked(key) => PointerOutcome::Clicked(FooterAction::Shortcut(key)),
         }

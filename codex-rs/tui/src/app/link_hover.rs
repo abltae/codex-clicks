@@ -87,6 +87,10 @@ impl App {
                 .view
                 .as_ref()
                 .and_then(|view| view.mouse_hover_area(point))
+            && self
+                .conversation_frame
+                .command_center
+                .is_some_and(|center| center.contains(point))
         {
             return Some(area);
         }

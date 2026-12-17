@@ -21,7 +21,7 @@
 //! The live voice strip renders after effort ignition, followed by the Astra sparkle when eligible.
 //! Owned transcripts keep persistent status below the composer and hints on a separate final row.
 //! Shortcut help opens a grouped action list above the composer and can switch to a keyboard.
-//! Its close hint replaces the final shortcuts row so input and persistent status stay anchored.
+//! Its clickable close hint replaces the final shortcuts row so input and persistent status stay anchored.
 //! Escape dismisses visible shortcut help before editing, transcript backtracking, or interruption.
 //! Fullscreen limits the composer height; wheel browsing preserves the caret until editor input.
 //! Fullscreen completion popups handle wheel navigation, and optionally highlight hovered rows
@@ -4853,8 +4853,21 @@ impl ChatComposer {
             (None, None) if self.shortcuts_above_composer(options) => {
                 let props = self.hint_footer_props();
                 super::shortcut_overlay::render(&props, inset_footer_hint_area(popup_rect), buf);
-                super::shortcut_overlay::close_hint(&props, transcript_hint_area.width)
-                    .render(transcript_hint_area, buf);
+                let line = super::shortcut_overlay::close_hint(&props, transcript_hint_area.width);
+                if !transcript_hint_area.is_empty()
+                    && line.width() <= usize::from(transcript_hint_area.width)
+                {
+                    self.footer_pointer.record(
+                        super::FooterAction::Shortcut(key_hint::plain(KeyCode::Esc).into()),
+                        Rect::new(
+                            transcript_hint_area.x,
+                            transcript_hint_area.y,
+                            line.width() as u16,
+                            1,
+                        ),
+                    );
+                }
+                line.render(transcript_hint_area, buf);
             }
             (None, None) => {
                 let hint_rect = warning_notice::before_warning(footer_rect, warning_area);

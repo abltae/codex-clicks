@@ -405,17 +405,68 @@ async fn mouse_command_center_releases_on_the_same_painted_task() {
         row,
         modifiers: KeyModifiers::NONE,
     };
-    assert!(!workspace.track_center_click(down, Some(area)));
+    assert_matches!(
+        workspace.track_center_click(down, Some(area)),
+        crate::bottom_pane::pointer_click::PointerOutcome::Consumed
+    );
     assert!(events.try_recv().is_err());
-    assert!(workspace.track_center_click(
-        MouseEvent {
-            kind: MouseEventKind::Up(MouseButton::Left),
-            column: target.x + 1,
-            ..down
-        },
-        Some(area)
-    ));
+    assert_matches!(
+        workspace.track_center_click(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: target.x + 1,
+                ..down
+            },
+            Some(area)
+        ),
+        crate::bottom_pane::pointer_click::PointerOutcome::Clicked(_)
+    );
     assert_matches!(events.try_recv(), Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == id);
+}
+
+#[tokio::test]
+async fn mouse_command_center_footer_tracks_help_as_a_key() {
+    use super::agents_overview_view::command_center::navigation::PointerTarget;
+    use crate::bottom_pane::pointer_click::PointerOutcome;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEventKind;
+
+    let (mut app, _events, _ops) = make_test_app_with_channels().await;
+    let view = app.agents_overview_view(Vec::new(), None);
+    let workspace = &mut app.agents_overview.workspace;
+    workspace.replace_view(view);
+    let area = Rect::new(3, 5, 100, 25);
+    let view = workspace.view.as_ref().unwrap();
+    view.render(area, &mut ratatui::buffer::Buffer::empty(area));
+    let help = PointerTarget::Shortcut(crate::key_hint::plain(KeyCode::Char('?')).into());
+    let hit = area
+        .positions()
+        .find_map(|point| {
+            let (target, hit) = view.pointer_target(point)?;
+            (target == help).then_some(hit)
+        })
+        .unwrap();
+    let down = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: hit.x,
+        row: hit.y,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert_eq!(
+        workspace.track_center_click(down, Some(area)),
+        PointerOutcome::Consumed
+    );
+    assert_eq!(
+        workspace.track_center_click(
+            MouseEvent {
+                kind: MouseEventKind::Up(MouseButton::Left),
+                column: hit.x + 1,
+                ..down
+            },
+            Some(area)
+        ),
+        PointerOutcome::Clicked(help)
+    );
 }
 
 #[tokio::test]

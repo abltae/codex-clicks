@@ -222,6 +222,7 @@ impl App {
 
         self.cancel_pending_key_chord();
         let keys = match action {
+            FooterAction::OpenAgents => return Ok(AppRunControl::Continue),
             FooterAction::Backtrack { primed } => {
                 let key = KeyEvent::from(KeyCode::Esc);
                 if !self.should_handle_backtrack_esc(key) {

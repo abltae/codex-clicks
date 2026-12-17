@@ -163,7 +163,7 @@ pub(super) fn directory_group_key(cwd: &Path, worktrees_enabled: bool) -> PathBu
 }
 
 /// The item painted under the pointer, identified across task-list refreshes.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum RowTarget {
     Thread(ThreadId),
     Dot(usize),
@@ -179,6 +179,7 @@ pub(super) struct OpeningTask {
 #[derive(Default)]
 pub(super) struct AgentsOverviewViewState {
     filter_hits: Vec<(usize, Rect)>,
+    shortcut_hits: Vec<(crate::key_hint::ShortcutHint, Rect)>,
     workspace_groups: WorkspaceGroups,
     row_hits: Vec<(RowTarget, Rect)>,
     // The two layout regions from the last frame. A key can switch views

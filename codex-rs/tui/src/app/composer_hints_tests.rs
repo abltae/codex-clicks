@@ -177,6 +177,49 @@ async fn usage_notice_yields_to_interactions_and_blocking_banners() {
 }
 
 #[tokio::test]
+async fn mouse_shortcut_guide_close_reuses_escape() -> Result<()> {
+    use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    let mut app = crate::app::test_support::make_test_app().await;
+    let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;
+    let mut tui = crate::tui::test_support::make_test_tui()?;
+    tui.set_owned_screen(/*owned*/ true)?;
+    app.handle_tui_event(
+        &mut tui,
+        &mut server,
+        TuiEvent::Key(KeyCode::Char('?').into()),
+    )
+    .await?;
+    assert!(app.chat_widget.shortcut_overlay_visible());
+    let size = Size::new(80, 24);
+    app.render_owned_transcript(&mut tui, size)?;
+    let target = Rect::from(size)
+        .positions()
+        .find_map(|point| app.chat_widget.mouse_hover_area(point))
+        .unwrap();
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), target.x),
+        (MouseEventKind::Up(MouseButton::Left), target.x + 1),
+    ] {
+        app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Mouse(MouseEvent {
+                kind,
+                column,
+                row: target.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+        )
+        .await?;
+    }
+    assert!(!app.chat_widget.shortcut_overlay_visible());
+    assert!(!app.backtrack.primed);
+    server.shutdown().await?;
+    tui.set_owned_screen(/*owned*/ false)?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn escape_closes_shortcut_help_before_transcript_backtracking() -> Result<()> {
     let mut app = crate::app::test_support::make_test_app().await;
     let mut server = Box::pin(crate::start_embedded_app_server_for_picker(&app.config)).await?;

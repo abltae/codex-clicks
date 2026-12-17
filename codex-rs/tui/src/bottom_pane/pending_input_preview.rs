@@ -35,6 +35,7 @@ pub(crate) struct PendingInputPreview {
     interrupt_binding: Option<key_hint::ShortcutHint>,
     edit_area: std::cell::Cell<Rect>,
     edit_click: PlainClick<()>,
+    interrupt_pointer: super::footer_mouse::FooterPointer,
 }
 
 enum QuestionPresence {
@@ -55,6 +56,7 @@ impl PendingInputPreview {
             interrupt_binding: Some(key_hint::plain(KeyCode::Esc).into()),
             edit_area: Default::default(),
             edit_click: PlainClick::default(),
+            interrupt_pointer: Default::default(),
         }
     }
 
@@ -82,24 +84,59 @@ impl PendingInputPreview {
     }
 
     fn push_section_header(lines: &mut Vec<HyperlinkLine>, width: u16, header: Line<'static>) {
-        let mut spans = vec!["• ".dim()];
-        spans.extend(header.spans);
         lines.extend(crate::terminal_hyperlinks::plain_hyperlink_lines(
             adaptive_wrap_lines(
-                std::iter::once(Line::from(spans)),
+                std::iter::once(Self::bulleted_header(header)),
                 RtOptions::new(width as usize).subsequent_indent(Line::from("  ".dim())),
             ),
         ));
     }
 
+    fn bulleted_header(header: Line<'static>) -> Line<'static> {
+        let mut spans = vec!["• ".dim()];
+        spans.extend(header.spans);
+        Line::from(spans)
+    }
+
+    fn steer_header(binding: Option<key_hint::ShortcutHint>) -> (Line<'static>, usize) {
+        let mut header = vec!["Messages to be submitted after next tool call".into()];
+        if binding.is_some() {
+            header.push(" (press ".dim());
+        }
+        let mut header = Self::bulleted_header(Line::from(header));
+        let start = header.spans.iter().map(|span| span.content.len()).sum();
+        if let Some(binding) = binding {
+            header.extend(binding.spans());
+            header.push_span(" to interrupt and send immediately)".dim());
+        }
+        (header, start)
+    }
+
     pub(super) fn reset_pointer(&mut self) {
         self.edit_click.reset();
+        self.interrupt_pointer.reset();
     }
 
     pub(super) fn hover_area(&self, point: Position) -> Option<Rect> {
         let area = self.edit_area.get();
         (!self.queued_messages.is_empty() && self.edit_binding.is_some() && area.contains(point))
             .then_some(area)
+            .or_else(|| {
+                self.interrupt_pointer
+                    .target_at(point)
+                    .map(|(_, area)| area)
+            })
+    }
+
+    pub(super) fn handle_interrupt_mouse(
+        &mut self,
+        event: MouseEvent,
+    ) -> PointerOutcome<super::FooterAction> {
+        if self.pending_steers.is_empty() || self.interrupt_binding.is_none() {
+            self.interrupt_pointer.reset();
+            return PointerOutcome::Ignored;
+        }
+        self.interrupt_pointer.handle(event)
     }
 
     pub(super) fn handle_mouse(&mut self, event: MouseEvent) -> PointerOutcome<()> {
@@ -127,13 +164,13 @@ impl PendingInputPreview {
         let mut hint_height = None;
 
         if !self.pending_steers.is_empty() {
-            let mut header = vec!["Messages to be submitted after next tool call".into()];
-            if let Some(interrupt_binding) = self.interrupt_binding {
-                header.push(" (press ".dim());
-                header.extend(interrupt_binding.spans());
-                header.push(" to interrupt and send immediately)".dim());
-            }
-            Self::push_section_header(&mut lines, width, Line::from(header));
+            let (header, _) = Self::steer_header(self.interrupt_binding);
+            lines.extend(crate::terminal_hyperlinks::plain_hyperlink_lines(
+                adaptive_wrap_lines(
+                    [header],
+                    RtOptions::new(width as usize).subsequent_indent(Line::from("  ".dim())),
+                ),
+            ));
 
             hint_height = self.interrupt_binding.map(|_| lines.len());
 
@@ -228,6 +265,39 @@ impl PendingInputPreview {
         );
         self.painted_steer_hint
             .set(hint_height.is_some_and(|height| height <= usize::from(area.height)));
+        self.interrupt_pointer.clear_geometry();
+        if let (Some(height), Some(binding)) = (hint_height, self.interrupt_binding)
+            && height <= usize::from(area.height)
+        {
+            use unicode_width::UnicodeWidthStr;
+            let (header, hint_start) = Self::steer_header(Some(binding));
+            let text = header.to_string();
+            for (row, wrapped) in crate::wrapping::adaptive_wrap_line_with_source(
+                &header,
+                RtOptions::new(usize::from(area.width)).subsequent_indent(Line::from("  ".dim())),
+            )
+            .into_iter()
+            .enumerate()
+            {
+                let end = wrapped.range.end.min(text.len()).min(text.len() - 1);
+                let start = wrapped.range.start.max(hint_start);
+                if start >= end || row >= height {
+                    continue;
+                }
+                let painted = wrapped.line.to_string();
+                let column = painted[..wrapped.prefix_bytes].width()
+                    + text[wrapped.range.start..start].width();
+                let width = text[start..end]
+                    .width()
+                    .min(usize::from(area.width).saturating_sub(column));
+                if width > 0 {
+                    self.interrupt_pointer.record(
+                        super::FooterAction::Shortcut(binding),
+                        Rect::new(area.x + column as u16, area.y + row as u16, width as u16, 1),
+                    );
+                }
+            }
+        }
     }
 }
 

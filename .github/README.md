@@ -11,10 +11,10 @@ My fork of the [OpenAI Codex CLI](https://github.com/openai/codex) adds mouse cl
 - Scroll the feedback disclosure and click the available save, send, or cancel shortcuts.
 - Scroll asynchronous question choices and click a choice to answer or open the Other input.
 - In reverse history search, use the wheel to browse matches and click the accept or cancel hint.
-- In the Agents overview, click task rows, filters, and Show More. In provider forms, click a field or Save and use the wheel to move between fields.
+- Click **← for agents** to open the overview. Click task rows, filters, Show More, or footer actions such as **? help** and **Esc back**. In provider forms, click a field or Save and use the wheel to move between fields.
 - Click a choice in an MCP form, cancel key capture, or scroll and close the keypress inspector.
 - Click an image or large paste placeholder’s × to remove it, or click the edit hint to bring the last queued message back into the composer.
-- Click painted composer hints for shortcuts, queueing, interrupt, and Esc-Esc backtracking.
+- Click painted composer hints for shortcuts, queueing, interrupt, and Esc-Esc backtracking. The shortcut guide’s Close hint and the pending-message interrupt hint work by click, even when the interrupt hint wraps.
 - Click a sign-in method in onboarding. In folder access prompts, click the choice and the confirmation hint to grant trust, or click the back or quit action.
 - Scroll with the wheel, drag the scrollbar thumb, or click the track, arrows, and `↑/↓ N more` rows.
 - Expand or collapse tool results in the transcript, and click a previous session in `/resume` or `/fork`.

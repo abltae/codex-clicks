@@ -27,7 +27,7 @@ impl AgentsOverviewView {
         })
     }
 
-    pub(super) fn center_filter_hint(&self) -> String {
+    pub(super) fn center_filter_hints(&self) -> Vec<ShortcutHint> {
         [key_hint::plain(KeyCode::Tab), key_hint::shift(KeyCode::Tab)]
             .into_iter()
             .filter(|hint| {
@@ -36,9 +36,8 @@ impl AgentsOverviewView {
                     .center_shortcut_keys
                     .is_pressed(KeyEvent::new(code, modifiers))
             })
-            .map(|hint| hint.display_label())
-            .collect::<Vec<_>>()
-            .join("/")
+            .map(ShortcutHint::from)
+            .collect()
     }
 
     pub(super) fn center_help_lines(&self, width: u16) -> Vec<Line<'static>> {
@@ -123,7 +122,12 @@ impl AgentsOverviewView {
             title: "View",
             entries: Vec::new(),
         };
-        let filter = self.center_filter_hint();
+        let filter = self
+            .center_filter_hints()
+            .into_iter()
+            .map(ShortcutHint::display_label)
+            .collect::<Vec<_>>()
+            .join("/");
         if !filter.is_empty() {
             view.entries.push(Shortcut {
                 key: filter,
@@ -148,7 +152,7 @@ impl AgentsOverviewView {
         crate::wrapping::word_wrap_lines(lines, usize::from(width.max(/*other*/ 1)))
     }
 
-    pub(super) fn center_footer_hints(&self) -> Vec<(String, String)> {
+    pub(super) fn center_footer_hints(&self) -> Vec<(Vec<ShortcutHint>, String)> {
         let state = self.state();
         let mut hints = Vec::new();
         let help = state.help_top.is_some();
@@ -157,7 +161,7 @@ impl AgentsOverviewView {
             && let Some(hint) = self.center_list_hint(ListAction::Accept)
             && self.editing_allows_hint(&state, hint)
         {
-            hints.push((hint.display_label(), "show selection".into()));
+            hints.push((vec![hint], "show selection".into()));
         }
         if !help
             && !state.editing_metadata()
@@ -168,7 +172,10 @@ impl AgentsOverviewView {
                         .is_pressed(KeyEvent::new(KeyCode::Char('?'), modifiers))
                 })
         {
-            hints.push(("?".into(), "help".into()));
+            hints.push((
+                vec![key_hint::plain(KeyCode::Char('?')).into()],
+                "help".into(),
+            ));
         }
         if state.searching
             && state.rename_target.is_none()
@@ -176,7 +183,7 @@ impl AgentsOverviewView {
             && self.search_sort_key(KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE))
         {
             hints.push((
-                "Tab".into(),
+                vec![key_hint::plain(KeyCode::Tab).into()],
                 format!("sort ({})", state.effective_search_sort().label()),
             ));
         }
@@ -188,7 +195,7 @@ impl AgentsOverviewView {
             None
         };
         if let Some(hint) = cancel.filter(|hint| self.editing_allows_hint(&state, *hint)) {
-            hints.push((hint.display_label(), "back".into()));
+            hints.push((vec![hint], "back".into()));
         }
         if !state.editing_metadata() && (!help || state.scroll_limit > 0) {
             let navigation = [ListAction::MoveUp, ListAction::MoveDown]
@@ -200,9 +207,7 @@ impl AgentsOverviewView {
                         self.center_list_hint(action)
                     }
                 })
-                .map(ShortcutHint::display_label)
-                .collect::<Vec<_>>()
-                .join("/");
+                .collect::<Vec<_>>();
             if !navigation.is_empty() {
                 hints.push((navigation, if help { "scroll" } else { "move" }.into()));
             }
@@ -219,14 +224,14 @@ impl AgentsOverviewView {
                 _ if state.rename_target.is_some() => "rename",
                 _ => "open",
             };
-            hints.push((hint.display_label(), action.into()));
+            hints.push((vec![hint], action.into()));
         }
         if !state.editing_metadata()
             && let Some(hint) = self
                 .agents_keymap
                 .primary_hint("new_task", &self.agents_keymap.new_task)
         {
-            hints.push((hint.display_label(), "new".into()));
+            hints.push((vec![hint], "new".into()));
         }
         hints
     }

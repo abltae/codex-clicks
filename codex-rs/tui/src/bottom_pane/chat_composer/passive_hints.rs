@@ -369,7 +369,11 @@ impl ChatComposer {
             let empty = mode == FooterMode::ComposerEmpty;
             if empty && self.agents_navigation_available() {
                 let key = key_hint::plain(KeyCode::Left).into();
-                hints.add_action(Agents, [shortcut(key, " for agents")], key);
+                hints.add_label(
+                    Agents,
+                    [shortcut(key, " for agents")],
+                    Some(FooterAction::OpenAgents),
+                );
             }
             let escape = KeyEvent::from(KeyCode::Esc);
             if let Some(key) = options.stream_interrupt_key

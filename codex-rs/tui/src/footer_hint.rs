@@ -158,7 +158,10 @@ impl<A> HintLine<A> {
         lines
     }
 
-    fn new(hints: impl IntoIterator<Item = (Line<'static>, Option<A>)>, width: u16) -> Self {
+    pub(crate) fn new(
+        hints: impl IntoIterator<Item = (Line<'static>, Option<A>)>,
+        width: u16,
+    ) -> Self {
         let mut hints = hints.into_iter().peekable();
         let mut line = Line::default();
         let mut targets = Vec::new();

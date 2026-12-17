@@ -10,10 +10,11 @@ use std::ops::Range;
 // The list leaves one column of padding at its right edge.
 pub(super) const STATUS_COLUMNS_MIN_WIDTH: u16 = 57;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::app) enum PointerTarget {
     Filter(usize),
     Row(RowTarget),
+    Shortcut(ShortcutHint),
 }
 
 pub(super) enum TaskListRow {
@@ -265,6 +266,13 @@ impl AgentsOverviewView {
 
     pub(in crate::app) fn pointer_target(&self, point: Position) -> Option<(PointerTarget, Rect)> {
         let state = self.state();
+        if let Some(&(key, rect)) = state
+            .shortcut_hits
+            .iter()
+            .find(|(_, rect)| rect.contains(point))
+        {
+            return Some((PointerTarget::Shortcut(key), rect));
+        }
         if state.rename_target.is_some()
             || state.help_top.is_some()
             || state.removal.is_some()
@@ -317,7 +325,7 @@ impl AgentsOverviewView {
                     self.activate();
                 }
             }
-            None => {}
+            Some((PointerTarget::Shortcut(_), _)) | None => {}
         }
     }
 

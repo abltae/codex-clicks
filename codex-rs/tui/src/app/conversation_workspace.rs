@@ -93,19 +93,26 @@ impl Workspace {
         self.click.reset();
     }
 
-    pub(super) fn track_center_click(&mut self, mouse: MouseEvent, center: Option<Rect>) -> bool {
+    pub(super) fn track_center_click(
+        &mut self,
+        mouse: MouseEvent,
+        center: Option<Rect>,
+    ) -> PointerOutcome<PointerTarget> {
         let Some(view) = &mut self.view else {
-            return false;
+            return PointerOutcome::Ignored;
         };
-        if let PointerOutcome::Clicked(_) = self.click.handle_same_target(mouse, |x, y| {
+        let outcome = self.click.handle_same_target(mouse, |x, y| {
             let point = (x, y).into();
             center.filter(|area| area.contains(point))?;
             view.pointer_target(point).map(|(target, _)| target)
-        }) {
+        });
+        if matches!(
+            outcome,
+            PointerOutcome::Clicked(PointerTarget::Filter(_) | PointerTarget::Row(_))
+        ) {
             view.click_row((mouse.column, mouse.row).into());
-            return true;
         }
-        false
+        outcome
     }
 
     pub(super) fn selected_index(&self) -> Option<usize> {
@@ -186,6 +193,9 @@ impl App {
     }
 
     pub(super) fn focus_workspace_composer(&mut self, tui: &mut Tui) {
+        if self.agents_overview.workspace.focus != Some(Pane::Conversation) {
+            tui.link_hover.controls = false;
+        }
         self.agents_overview.workspace.click.reset();
         if self.agents_overview.workspace.is_open() {
             self.agents_overview.workspace.focus = Some(Pane::Conversation);
@@ -308,13 +318,18 @@ impl App {
         tui.frame_requester().schedule_frame();
     }
 
-    pub(super) fn handle_workspace_mouse(&mut self, tui: &mut Tui, mouse: MouseEvent) -> bool {
+    pub(super) async fn handle_workspace_mouse(
+        &mut self,
+        tui: &mut Tui,
+        app_server: &mut AppServerSession,
+        mouse: MouseEvent,
+    ) -> color_eyre::eyre::Result<Option<super::AppRunControl>> {
         if !self.agents_overview.workspace.is_open()
             || self.overlay.is_some()
             || self.chat_widget.has_active_view()
         {
             self.agents_overview.workspace.click.reset();
-            return false;
+            return Ok(None);
         }
         let viewport: Rect = tui.terminal.last_known_screen_size.into();
         let (center, conversation) = self.workspace_areas(viewport);
@@ -326,18 +341,46 @@ impl App {
             workspace.track_center_click(mouse, center)
         } else {
             workspace.click.reset();
-            false
+            PointerOutcome::Ignored
         };
+        let handled = Some(super::AppRunControl::Continue);
+        if let PointerOutcome::Clicked(PointerTarget::Shortcut(key)) = activated {
+            return self
+                .dispatch_footer_mouse_action(
+                    tui,
+                    app_server,
+                    crate::bottom_pane::FooterAction::Shortcut(key),
+                )
+                .await
+                .map(Some);
+        }
         // The press chose the owner. Let its selection finish even outside its pane.
         if matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
-            if activated {
+            if matches!(activated, PointerOutcome::Clicked(_)) {
+                tui.link_hover.controls = false;
                 tui.frame_requester().schedule_frame();
             }
-            return center_was_focused;
+            return Ok(center_was_focused.then_some(super::AppRunControl::Continue));
         }
 
         let pressed = matches!(mouse.kind, MouseEventKind::Down(_));
         if center.is_some_and(|rect| rect.contains(point)) {
+            if pressed
+                && matches!(activated, PointerOutcome::Consumed)
+                && self
+                    .agents_overview
+                    .workspace
+                    .view
+                    .as_ref()
+                    .is_some_and(|view| {
+                        matches!(
+                            view.pointer_target(point),
+                            Some((PointerTarget::Shortcut(_), _))
+                        )
+                    })
+            {
+                return Ok(handled);
+            }
             if pressed {
                 self.agents_overview.workspace.focus = Some(Pane::Center);
                 self.cancel_pending_key_chord();
@@ -352,7 +395,7 @@ impl App {
             {
                 tui.frame_requester().schedule_frame();
             }
-            return true;
+            return Ok(handled);
         }
         if conversation.is_some_and(|rect| rect.contains(point)) {
             if center_was_focused && pressed {
@@ -363,13 +406,13 @@ impl App {
                     .as_ref()
                     .is_some_and(|view| view.can_return_to_chat)
                 {
-                    return true;
+                    return Ok(handled);
                 }
                 self.focus_workspace_composer(tui);
             }
-            return false;
+            return Ok(None);
         }
-        true
+        Ok(handled)
     }
 
     pub(super) fn paint_command_center(
