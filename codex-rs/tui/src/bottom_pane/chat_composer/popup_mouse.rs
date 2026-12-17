@@ -54,7 +54,7 @@ pub(super) struct PopupPointer {
     /// Where the active popup was last painted; empty when it was hidden.
     area: Cell<Rect>,
     click: ClickTracker<usize>,
-    clicks_disabled: bool,
+    pub(super) clicks_disabled: bool,
     /// A left press landed in the popup, so the following drag and release belong to it too.
     owns_gesture: bool,
     /// The input result of the last click-accept, for the caller that routes composer results.
@@ -95,6 +95,7 @@ impl ChatComposer {
     pub(crate) fn set_popup_mouse_clicks_enabled(&mut self, enabled: bool) {
         self.popups.pointer.clicks_disabled = !enabled;
         if !enabled {
+            self.reset_history_search_click();
             self.popups.pointer.click.reset();
             self.popups.pointer.owns_gesture = false;
         }
@@ -181,8 +182,14 @@ impl ChatComposer {
     }
 
     pub(in crate::bottom_pane) fn popup_hover_area(&self, point: Position) -> Option<Rect> {
+        if self.popups.pointer.clicks_disabled {
+            return None;
+        }
+        if let Some(area) = self.history_search_hover_area(point) {
+            return Some(area);
+        }
         let area = self.popups.pointer.area.get();
-        if self.popups.pointer.clicks_disabled || !area.contains(point) {
+        if !area.contains(point) {
             return None;
         }
         let rows = self.popups.active.rows()?;

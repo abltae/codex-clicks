@@ -124,6 +124,7 @@
 //! Recall moves the cursor to the end. Question editors copy primary history on recall/search;
 //! draft capture cancels previews, and restoration resets traversal.
 //! Ctrl+R searches history in the footer and previews matches in the composer.
+//! Its fullscreen footer actions and match navigation also accept mouse input.
 //! Typing and pasting edit the active search query, including large pastes and image paths.
 //! Background recovery updates the saved prompt without changing the query or visible preview.
 //! Esc or Ctrl+C restores that prompt, including recovered answers and interrupted input.
@@ -4773,6 +4774,7 @@ impl ChatComposer {
             popup: popup_rect,
             footer: footer_rect,
         } = self.layout_with_options(area, options);
+        self.clear_history_search_hits();
         self.render_status_surface(status, buf, options);
         self.popups.pointer.set_area(Rect::default());
         if self.popups.active.is_above_composer()
@@ -4849,6 +4851,7 @@ impl ChatComposer {
                 if let Some(input) = self.draft.textarea.vim_query() {
                     input.render(inset_footer_hint_area(hint_rect), buf);
                 } else if let Some(line) = self.history_search_footer_line() {
+                    self.record_history_search_hits(hint_rect, textarea_rect, &line);
                     render_footer_line(hint_rect, buf, line);
                 } else {
                     let footer_props = self.hint_footer_props();

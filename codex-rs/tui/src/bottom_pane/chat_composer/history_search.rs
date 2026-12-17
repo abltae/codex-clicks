@@ -21,16 +21,21 @@
 //! Background draft updates stay hidden during search. Cancellation restores those updates;
 //! accepting a match replaces the saved draft, including any recovered answers.
 //! Explicit fresh draft replacements discard the saved draft and end search.
+//! In fullscreen, the painted accept and cancel hints replay the same search actions, and the
+//! wheel over the search preview or footer steps through matches without editing the draft.
 
 #[path = "history_search_draft.rs"]
 mod draft;
 
+use std::cell::Cell;
 use std::ops::Range;
 
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
+use crossterm::event::MouseEvent;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -47,6 +52,9 @@ use super::ComposerDraft;
 use super::InputResult;
 use super::edit_history::EditHistory;
 use crate::app_event::AppEvent;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
+use crate::bottom_pane::wheel_rows_in;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
@@ -72,6 +80,15 @@ pub(super) struct HistorySearchSession {
     pub(super) query: String,
     /// User-visible search status used to choose footer hints and composer preview behavior.
     status: HistorySearchStatus,
+    pointer: HistorySearchPointer,
+}
+
+#[derive(Debug, Default)]
+struct HistorySearchPointer {
+    hints: Cell<[(Option<KeyBinding>, Rect); 2]>,
+    footer: Cell<Rect>,
+    preview: Cell<Rect>,
+    click: PlainClick<KeyBinding>,
 }
 
 impl HistorySearchSession {
@@ -151,6 +168,7 @@ impl ChatComposer {
             original_vim_state,
             query: String::new(),
             status: HistorySearchStatus::Idle,
+            pointer: HistorySearchPointer::default(),
         });
         self.history.reset_search();
         (InputResult::None, true)
@@ -165,6 +183,7 @@ impl ChatComposer {
     /// keys but would make query-edit branches no-op, so route here only after
     /// `history_search.is_some()` has been established.
     pub(super) fn handle_history_search_key(&mut self, key_event: KeyEvent) -> (InputResult, bool) {
+        self.reset_history_search_click();
         if key_event.kind == KeyEventKind::Release {
             return (InputResult::None, false);
         }
@@ -418,6 +437,105 @@ impl ChatComposer {
 
     fn history_search_action_key_span(key: KeyCode) -> Span<'static> {
         Span::from(key_hint::plain(key))
+    }
+
+    pub(super) fn record_history_search_hits(
+        &self,
+        mut footer: Rect,
+        preview: Rect,
+        line: &Line<'_>,
+    ) {
+        let Some(search) = &self.history_search else {
+            return;
+        };
+        let indent = (FOOTER_INDENT_COLS as u16).min(footer.width);
+        footer.x += indent;
+        footer.width -= indent;
+        search.pointer.footer.set(footer);
+        search.pointer.preview.set(preview);
+        let mut hits = [(None, Rect::default()); 2];
+        if matches!(search.status, HistorySearchStatus::Match) && !footer.is_empty() {
+            let mut column = 0;
+            for (index, span) in line.spans.iter().enumerate() {
+                let width = span.width();
+                if let Some((slot, key)) = [(3, (0, KeyCode::Enter)), (6, (1, KeyCode::Esc))]
+                    .into_iter()
+                    .find_map(|(span_index, hit)| (index == span_index).then_some(hit))
+                {
+                    let end = column + width + line.spans[index + 1].width();
+                    if end <= usize::from(footer.width) {
+                        hits[slot] = (
+                            Some(key_hint::plain(key)),
+                            Rect::new(footer.x + column as u16, footer.y, (end - column) as u16, 1),
+                        );
+                    }
+                }
+                column += width;
+            }
+        }
+        search.pointer.hints.set(hits);
+    }
+
+    pub(super) fn clear_history_search_hits(&self) {
+        if let Some(search) = &self.history_search {
+            search.pointer.hints.set(Default::default());
+            search.pointer.footer.set(Rect::default());
+            search.pointer.preview.set(Rect::default());
+        }
+    }
+
+    pub(super) fn reset_history_search_click(&mut self) {
+        if let Some(search) = &mut self.history_search {
+            search.pointer.click.reset();
+        }
+    }
+
+    pub(super) fn history_search_hover_area(&self, point: Position) -> Option<Rect> {
+        self.history_search
+            .as_ref()?
+            .pointer
+            .hints
+            .get()
+            .into_iter()
+            .find_map(|(key, area)| (key.is_some() && area.contains(point)).then_some(area))
+    }
+
+    pub(super) fn handle_history_search_mouse(
+        &mut self,
+        event: MouseEvent,
+        clicks_enabled: bool,
+    ) -> bool {
+        let Some(search) = &mut self.history_search else {
+            return false;
+        };
+        let pointer = &mut search.pointer;
+        if let Some(delta) = wheel_rows_in(event, pointer.preview.get())
+            .or_else(|| wheel_rows_in(event, pointer.footer.get()))
+        {
+            self.handle_history_search_key(KeyEvent::from(if delta < 0 {
+                KeyCode::Up
+            } else {
+                KeyCode::Down
+            }));
+            return true;
+        }
+        if !clicks_enabled {
+            pointer.click.reset();
+            return false;
+        }
+        let hits = pointer.hints.get();
+        match pointer.click.handle_same_target(event, |x, y| {
+            hits.iter()
+                .find_map(|(key, area)| area.contains((x, y).into()).then_some(*key).flatten())
+        }) {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(key) => {
+                let (code, modifiers) = key.parts();
+                self.handle_history_search_key(KeyEvent::new(code, modifiers));
+                true
+            }
+        }
     }
 
     /// Returns byte ranges that should be highlighted in the current composer preview.
@@ -922,6 +1040,49 @@ mod tests {
                 .as_ref()
                 .is_some_and(|search| matches!(search.status, HistorySearchStatus::Match))
         );
+    }
+
+    #[test]
+    fn mouse_history_search_cancels_with_a_jittered_click() {
+        use crossterm::event::MouseButton;
+        use crossterm::event::MouseEvent;
+        use crossterm::event::MouseEventKind;
+
+        let (tx, _rx) = unbounded_channel::<AppEvent>();
+        let mut composer =
+            ChatComposer::new(true, AppEventSender::new(tx), true, String::new(), false);
+        composer
+            .history
+            .record_local_submission(HistoryEntry::new("cargo test".into()));
+        let _ = composer.handle_key_event(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL));
+        let _ = composer.handle_key_event(KeyEvent::from(KeyCode::Char('c')));
+        let area = Rect::new(0, 0, 80, 12);
+        composer.render(area, &mut Buffer::empty(area));
+        let (_, rect) = composer
+            .history_search
+            .as_ref()
+            .unwrap()
+            .pointer
+            .hints
+            .get()[1];
+        assert!(!rect.is_empty());
+        assert_eq!(
+            composer.popup_hover_area((rect.x, rect.y).into()),
+            Some(rect)
+        );
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), rect.x),
+            (MouseEventKind::Up(MouseButton::Left), rect.x + 1),
+        ] {
+            assert!(composer.handle_mouse(MouseEvent {
+                kind,
+                column,
+                row: rect.y,
+                modifiers: KeyModifiers::NONE
+            }));
+        }
+        assert!(!composer.history_search_active());
+        assert!(composer.draft.textarea.text().is_empty());
     }
 
     #[test]

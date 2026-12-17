@@ -115,6 +115,7 @@ impl ChatComposer {
     }
 
     pub(crate) fn end_mouse_drag(&mut self) {
+        self.reset_history_search_click();
         self.draft.textarea.end_mouse_drag();
     }
 
@@ -125,11 +126,13 @@ impl ChatComposer {
     pub(crate) fn prepare_mouse(&mut self, event: MouseEvent) -> bool {
         if !self.draft.input_enabled
             || self.blocks_direct_input
-            || self.history_search.is_some()
             || self.draft.textarea.vim_query().is_some()
         {
             self.end_mouse_drag();
             return false;
+        }
+        if self.history_search.is_some() {
+            return true;
         }
         if matches!(event.kind, MouseEventKind::Down(_)) {
             if let Some(pasted) = self.draft.paste_burst.flush_before_modified_input() {
@@ -142,6 +145,9 @@ impl ChatComposer {
 
     /// Dispatch after preparation and rendering have refreshed the viewport.
     pub(crate) fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if self.history_search.is_some() {
+            return self.handle_history_search_mouse(event, !self.popups.pointer.clicks_disabled);
+        }
         if let Some(handled) = self.handle_popup_mouse(event) {
             return handled;
         }
