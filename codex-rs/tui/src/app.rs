@@ -1022,6 +1022,12 @@ impl App {
             return Ok(AppRunControl::Continue);
         }
         if let TuiEvent::Mouse(mouse) = event
+            && self.sidebar_footer_owns_mouse(mouse)
+            && Box::pin(self.handle_sidebar_input(tui, app_server, &event)).await
+        {
+            return Ok(AppRunControl::Continue);
+        }
+        if let TuiEvent::Mouse(mouse) = event
             && tui.is_owned_screen()
             && self.overlay.is_none()
             && !self.workspace_center_owns_input()

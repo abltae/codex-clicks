@@ -48,6 +48,24 @@ enum SidebarAction {
 }
 
 impl App {
+    pub(super) fn sidebar_footer_owns_mouse(&self, mouse: crossterm::event::MouseEvent) -> bool {
+        self.sidebar_press.is_some_and(|press| {
+            matches!(
+                press.target,
+                SidebarTarget::Document(_) | SidebarTarget::Footer(_)
+            )
+        }) || self
+            .conversation_frame
+            .sidebar_targets
+            .iter()
+            .any(|(target, area)| {
+                matches!(
+                    target,
+                    SidebarTarget::Document(_) | SidebarTarget::Footer(_)
+                ) && area.contains((mouse.column, mouse.row).into())
+            })
+    }
+
     pub(super) async fn handle_sidebar_input(
         &mut self,
         tui: &mut tui::Tui,

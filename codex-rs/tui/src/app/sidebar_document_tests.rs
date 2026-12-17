@@ -141,12 +141,46 @@ async fn document_preview_scenario() -> Result<()> {
     let sidebar = app.conversation_frame.panel_area().expect("document panel");
     insta::assert_snapshot!(visible_sidebar_row(&tui, sidebar, sidebar.bottom() - 1), @"esc close · c copy path · p show path");
 
-    Box::pin(app.handle_tui_event(
-        &mut tui,
-        &mut server,
-        TuiEvent::Key(KeyCode::Char('p').into()),
-    ))
-    .await?;
+    let show_path = crate::key_hint::plain(KeyCode::Char('p')).into();
+    let hit = app
+        .conversation_frame
+        .sidebar_targets
+        .iter()
+        .find_map(|(target, area)| {
+            (*target == super::side_focus::SidebarTarget::Document(show_path)).then_some(*area)
+        })
+        .expect("show path is painted");
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), hit.x),
+        (MouseEventKind::Up(MouseButton::Left), hit.x + 1),
+    ] {
+        Box::pin(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Mouse(MouseEvent {
+                kind,
+                column,
+                row: hit.y,
+                modifiers: KeyModifiers::NONE,
+            }),
+        ))
+        .await?;
+    }
+    assert!(
+        app.focused_document()
+            .unwrap()
+            .path_actions
+            .scroll
+            .is_some()
+    );
+    for _ in 0..2 {
+        Box::pin(app.handle_tui_event(
+            &mut tui,
+            &mut server,
+            TuiEvent::Key(KeyCode::Char('p').into()),
+        ))
+        .await?;
+    }
     let revealed = side_frame(&mut app, &mut tui, size)?;
     let sidebar = app.conversation_frame.panel_area().expect("document panel");
     let rows = (sidebar.y + 1..sidebar.bottom())
