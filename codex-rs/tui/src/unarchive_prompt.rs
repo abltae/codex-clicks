@@ -1,6 +1,9 @@
 //! Archived-session recovery with shared picker rows and scoped terminal ownership.
 
-use crate::bottom_pane::picker_option_list;
+use crate::bottom_pane::PickerOptionPointer;
+use crate::bottom_pane::PickerPromptHints;
+use crate::bottom_pane::PickerPromptScreen;
+use crate::bottom_pane::clickable_picker_option_list;
 use crate::bottom_pane::render_menu_surface;
 use crate::key_hint;
 use crate::render::Insets;
@@ -39,33 +42,43 @@ pub(crate) async fn run_unarchive_prompt(
     tui: &mut Tui,
     thread_id: ThreadId,
     action: SessionStartAction,
+    clicks_enabled: bool,
 ) -> Result<UnarchiveChoice> {
     let mut guard = PromptScreenGuard::enter(tui)?;
     let mut screen = UnarchivePrompt::new(thread_id, action);
     guard.draw(&screen)?;
     guard
+        .screen
         .tui
         .discard_pending_input_before_interactive_screen()?;
-    let events = guard.tui.prompt_event_stream();
+    let events = guard.screen.tui.prompt_event_stream();
     tokio::pin!(events);
     guard.draw(&screen)?;
     loop {
         let Some(event) = events.next().await else {
             return Ok(UnarchiveChoice::Quit);
         };
-        guard.tui.screen_size_for_event(&event)?;
+        guard.screen.tui.screen_size_for_event(&event)?;
         match event {
             TuiEvent::Key(key) => {
                 if let Some(choice) = screen.handle_key(key) {
                     return Ok(choice);
                 }
             }
+            TuiEvent::Mouse(mouse) if guard.screen.tui.is_alt_screen_active() => {
+                if let Some(key) = screen.pointer.handle(mouse, clicks_enabled)
+                    && let Some(choice) = screen.handle_key(key)
+                {
+                    return Ok(choice);
+                }
+            }
+            TuiEvent::FocusLost => screen.pointer.reset(),
             TuiEvent::Paste(_)
             | TuiEvent::Draw
             | TuiEvent::Resize(_)
             | TuiEvent::Resume
             | TuiEvent::FocusGained => {}
-            TuiEvent::Mouse(_) | TuiEvent::FocusLost => continue,
+            TuiEvent::Mouse(_) => continue,
         }
         guard.draw(&screen)?;
     }
@@ -74,32 +87,24 @@ pub(crate) async fn run_unarchive_prompt(
 /// Keep startup prompts out of normal scrollback when an alternate screen is available.
 /// Inline mode owns only its content-height viewport, including when the terminal is resized.
 struct PromptScreenGuard<'a> {
-    tui: &'a mut Tui,
-    entered_alt_screen: bool,
+    screen: PickerPromptScreen<'a>,
 }
 
 impl<'a> PromptScreenGuard<'a> {
     fn enter(tui: &'a mut Tui) -> Result<Self> {
-        let was_alternate = tui.is_alt_screen_active();
-        if !was_alternate {
-            tui.enter_alt_screen()?;
-        }
-        let entered_alt_screen = !was_alternate && tui.is_alt_screen_active();
         Ok(Self {
-            tui,
-            entered_alt_screen,
+            screen: PickerPromptScreen::enter(tui)?,
         })
     }
 
     fn draw(&mut self, screen: &UnarchivePrompt) -> Result<()> {
-        let height = if self.tui.is_alt_screen_active() {
+        let tui = &mut *self.screen.tui;
+        let height = if tui.is_alt_screen_active() {
             u16::MAX
         } else {
-            screen
-                .content()
-                .desired_height(self.tui.terminal.size()?.width)
+            screen.content().desired_height(tui.terminal.size()?.width)
         };
-        self.tui.draw(height, |frame| {
+        tui.draw(height, |frame| {
             frame.render_widget_ref(screen, frame.area());
         })?;
         Ok(())
@@ -108,13 +113,12 @@ impl<'a> PromptScreenGuard<'a> {
 
 impl Drop for PromptScreenGuard<'_> {
     fn drop(&mut self) {
-        let result = if self.entered_alt_screen {
-            self.tui.leave_alt_screen()
-        } else if !self.tui.is_alt_screen_active() {
-            let result = self.tui.terminal.clear();
-            let mut area = self.tui.terminal.viewport_area;
+        let tui = &mut *self.screen.tui;
+        let result = if !tui.is_alt_screen_active() {
+            let result = tui.terminal.clear();
+            let mut area = tui.terminal.viewport_area;
             area.height = 0;
-            self.tui.terminal.set_viewport_area(area);
+            tui.terminal.set_viewport_area(area);
             result
         } else {
             Ok(())
@@ -129,6 +133,7 @@ struct UnarchivePrompt {
     thread_id: ThreadId,
     action: SessionStartAction,
     highlighted: UnarchiveChoice,
+    pointer: PickerOptionPointer,
 }
 
 impl UnarchivePrompt {
@@ -137,6 +142,7 @@ impl UnarchivePrompt {
             thread_id,
             action,
             highlighted: UnarchiveChoice::Unarchive,
+            pointer: PickerOptionPointer::default(),
         }
     }
 
@@ -144,6 +150,7 @@ impl UnarchivePrompt {
         if key.kind == KeyEventKind::Release {
             return None;
         }
+        self.pointer.reset();
         if key.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'))
         {
@@ -164,7 +171,7 @@ impl UnarchivePrompt {
         }
     }
 
-    fn content(&self) -> FlexRenderable<'static> {
+    fn content(&self) -> FlexRenderable<'_> {
         let mut column = FlexRenderable::new();
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));
         column.push(
@@ -185,23 +192,24 @@ impl UnarchivePrompt {
         };
         column.push(
             /*flex*/ 1,
-            picker_option_list(
+            clickable_picker_option_list(
                 vec![
                     format!("Unarchive and {}", self.action.verb()),
                     "Cancel".to_string(),
                 ],
                 selected_index,
+                &self.pointer,
             ),
         );
         column.push(
             /*flex*/ 0,
-            Paragraph::new(Line::from(vec![
-                key_hint::plain(KeyCode::Enter).into(),
-                " continue · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " cancel".dim(),
-            ]))
-            .wrap(Wrap { trim: false })
+            PickerPromptHints::new(
+                &self.pointer,
+                [
+                    (key_hint::plain(KeyCode::Enter), " continue"),
+                    (key_hint::plain(KeyCode::Esc), " cancel"),
+                ],
+            )
             .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
         );
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));
@@ -211,6 +219,7 @@ impl UnarchivePrompt {
 
 impl WidgetRef for &UnarchivePrompt {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.clear_geometry();
         Clear.render(area, buf);
         let content = self.content();
         let panel = Rect {

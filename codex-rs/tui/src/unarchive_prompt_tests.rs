@@ -151,9 +151,9 @@ async fn inline_prompt_only_claims_content_height() -> Result<()> {
     {
         let mut guard = PromptScreenGuard::enter(&mut tui)?;
         guard.draw(&screen)?;
-        assert!(!guard.tui.is_alt_screen_active());
+        assert!(!guard.screen.tui.is_alt_screen_active());
         assert_eq!(
-            guard.tui.terminal.viewport_area,
+            guard.screen.tui.terminal.viewport_area,
             Rect {
                 height: screen.content().desired_height(/*width*/ 80),
                 ..original
@@ -176,9 +176,9 @@ async fn alternate_prompt_restores_original_viewport() -> Result<()> {
         guard.draw(&prompt(SessionStartAction::Fork(
             crate::app_server_session::ForkPermissionMode::InheritSaved,
         )))?;
-        assert!(guard.tui.is_alt_screen_active());
+        assert!(guard.screen.tui.is_alt_screen_active());
         assert_eq!(
-            guard.tui.terminal.viewport_area,
+            guard.screen.tui.terminal.viewport_area,
             Rect::new(
                 /*x*/ 0, /*y*/ 0, /*width*/ 80, /*height*/ 24
             )

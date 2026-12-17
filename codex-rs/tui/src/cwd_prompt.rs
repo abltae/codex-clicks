@@ -2,7 +2,10 @@
 
 use std::path::Path;
 
-use crate::bottom_pane::picker_option_list;
+use crate::bottom_pane::PickerOptionPointer;
+use crate::bottom_pane::PickerPromptHints;
+use crate::bottom_pane::PickerPromptScreen;
+use crate::bottom_pane::clickable_picker_option_list;
 use crate::bottom_pane::render_menu_surface;
 use crate::key_hint;
 use crate::legacy_core::config::edit::ConfigEditsBuilder;
@@ -118,30 +121,44 @@ pub(crate) async fn run_cwd_selection_prompt(
     remembered_current_cwd: &Path,
     allow_remember_current: bool,
 ) -> Result<CwdPromptOutcome> {
+    let prompt = PickerPromptScreen::enter(tui)?;
+    let prompt_tui = &mut *prompt.tui;
+    let clicks_enabled = local_settings.tui.mouse_clicks;
     let mut screen = CwdPromptScreen::new(
-        tui.frame_requester(),
+        prompt_tui.frame_requester(),
         action,
         current_cwd.display().to_string(),
         session_cwd.display().to_string(),
         remembered_current_cwd.display().to_string(),
         allow_remember_current,
     );
-    tui.draw(u16::MAX, |frame| {
+    prompt_tui.draw(u16::MAX, |frame| {
         frame.render_widget_ref(&screen, frame.area());
     })?;
 
-    tui.discard_pending_input_before_interactive_screen()?;
-    let events = tui.prompt_event_stream();
+    prompt_tui.discard_pending_input_before_interactive_screen()?;
+    let events = prompt_tui.prompt_event_stream();
     tokio::pin!(events);
 
     while !screen.is_done() {
         if let Some(event) = events.next().await {
-            tui.screen_size_for_event(&event)?;
+            prompt_tui.screen_size_for_event(&event)?;
             match event {
                 TuiEvent::Key(key_event) => screen.handle_key(key_event),
-                TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
+                TuiEvent::Mouse(mouse) if prompt_tui.is_alt_screen_active() => {
+                    if let Some(key) = screen.pointer.handle(mouse, clicks_enabled) {
+                        screen.handle_key(key);
+                    } else if clicks_enabled {
+                        screen.request_frame.schedule_frame();
+                    }
+                }
+                TuiEvent::FocusLost => {
+                    screen.pointer.reset();
+                    screen.request_frame.schedule_frame();
+                }
+                TuiEvent::Paste(_) | TuiEvent::Mouse(_) => {}
                 TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
-                    tui.draw(u16::MAX, |frame| {
+                    prompt_tui.draw(u16::MAX, |frame| {
                         frame.render_widget_ref(&screen, frame.area());
                     })?;
                 }
@@ -151,6 +168,7 @@ pub(crate) async fn run_cwd_selection_prompt(
         }
     }
 
+    drop(prompt);
     if screen.should_exit {
         Ok(CwdPromptOutcome::Exit)
     } else {
@@ -191,6 +209,7 @@ struct CwdPromptScreen {
     selection: Option<CwdSelection>,
     should_exit: bool,
     allow_remember_current: bool,
+    pointer: PickerOptionPointer,
 }
 
 impl CwdPromptScreen {
@@ -212,6 +231,7 @@ impl CwdPromptScreen {
             selection: None,
             should_exit: false,
             allow_remember_current,
+            pointer: PickerOptionPointer::default(),
         }
     }
 
@@ -219,6 +239,7 @@ impl CwdPromptScreen {
         if key_event.kind == KeyEventKind::Release {
             return;
         }
+        self.pointer.reset();
         if key_event.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key_event.code, KeyCode::Char('c') | KeyCode::Char('d'))
         {
@@ -278,6 +299,7 @@ impl CwdPromptScreen {
 
 impl WidgetRef for &CwdPromptScreen {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.clear_geometry();
         Clear.render(area, buf);
         let mut column = FlexRenderable::new();
 
@@ -325,18 +347,20 @@ impl WidgetRef for &CwdPromptScreen {
             CwdSelection::SessionAndRemember => 2,
             CwdSelection::CurrentAndRemember => 3,
         };
-        column.push(/*flex*/ 1, picker_option_list(labels, selected_index));
+        column.push(
+            /*flex*/ 1,
+            clickable_picker_option_list(labels, selected_index, &self.pointer),
+        );
         column.push(
             /*flex*/ 0,
-            Paragraph::new(Line::from(vec![
-                key_hint::plain(KeyCode::Enter).into(),
-                " continue · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " use session · ".dim(),
-                key_hint::ctrl(KeyCode::Char('c')).into(),
-                " quit".dim(),
-            ]))
-            .wrap(Wrap { trim: false })
+            PickerPromptHints::new(
+                &self.pointer,
+                [
+                    (key_hint::plain(KeyCode::Enter), " continue"),
+                    (key_hint::plain(KeyCode::Esc), " use session"),
+                    (key_hint::ctrl(KeyCode::Char('c')), " quit"),
+                ],
+            )
             .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
         );
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));
@@ -356,6 +380,8 @@ mod tests {
     use crate::test_backend::VT100Backend;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
     use pretty_assertions::assert_eq;
     use ratatui::Terminal;
     use ratatui::widgets::FrameExt;
@@ -370,6 +396,81 @@ mod tests {
             "/Users/example/current".to_string(),
             /*allow_remember_current*/ true,
         )
+    }
+
+    #[test]
+    fn mouse_cwd_prompt_routes_row_and_footer_clicks_through_keys() {
+        use MouseEventKind::Down;
+        use MouseEventKind::Drag;
+        use MouseEventKind::Moved;
+        use MouseEventKind::ScrollDown;
+        use MouseEventKind::Up;
+        use crossterm::event::MouseButton::Left;
+
+        let mouse = |kind, (column, row)| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        let find = |buf: &Buffer, needle: &str| {
+            let area = buf.area;
+            (area.y..area.bottom())
+                .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+                .find(|&(x, y)| {
+                    (x..area.right())
+                        .map(|x| buf[(x, y)].symbol())
+                        .collect::<String>()
+                        .starts_with(needle)
+                })
+                .unwrap()
+        };
+        let area = Rect::new(2, 3, 80, 14);
+        let mut screen = new_prompt();
+        let mut buf = Buffer::empty(area);
+        (&screen).render_ref(area, &mut buf);
+        let (x, y) = find(&buf, "Use current directory");
+        let at = (x, y);
+        let adjacent = (x + 1, y);
+
+        assert_eq!(screen.pointer.handle(mouse(Down(Left), at), false), None);
+        assert_eq!(screen.pointer.handle(mouse(Up(Left), at), false), None);
+        assert_eq!(screen.pointer.handle(mouse(Moved, at), false), None);
+        let mut disabled = Buffer::empty(area);
+        (&screen).render_ref(area, &mut disabled);
+        assert_eq!(disabled, buf);
+        assert_eq!(screen.pointer.handle(mouse(Moved, at), true), None);
+        let mut hovered = Buffer::empty(area);
+        (&screen).render_ref(area, &mut hovered);
+        assert!(
+            hovered[at]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+        let key = screen.pointer.handle(mouse(ScrollDown, at), false).unwrap();
+        screen.handle_key(key);
+        assert_eq!(screen.highlighted, CwdSelection::Current);
+
+        assert_eq!(screen.pointer.handle(mouse(Down(Left), at), true), None);
+        assert_eq!(
+            screen.pointer.handle(mouse(Drag(Left), adjacent), true),
+            None
+        );
+        let key = screen
+            .pointer
+            .handle(mouse(Up(Left), adjacent), true)
+            .unwrap();
+        screen.handle_key(key);
+        assert_eq!(screen.selection(), Some(CwdSelection::Current));
+
+        let mut screen = new_prompt();
+        (&screen).render_ref(area, &mut buf);
+        let hint = find(&buf, "esc use session");
+        assert_eq!(screen.pointer.handle(mouse(Down(Left), hint), true), None);
+        let key = screen.pointer.handle(mouse(Up(Left), hint), true).unwrap();
+        assert_eq!(key.code, KeyCode::Esc);
+        screen.handle_key(key);
+        assert_eq!(screen.selection(), Some(CwdSelection::Session));
     }
 
     #[test]

@@ -906,7 +906,13 @@ impl App {
                         resumed,
                         async || {
                             startup_draft.flush_pending_events(tui).await?;
-                            run_unarchive_prompt(tui, target_session.thread_id, action).await
+                            run_unarchive_prompt(
+                                tui,
+                                target_session.thread_id,
+                                action,
+                                local_settings.tui.mouse_clicks,
+                            )
+                            .await
                         },
                     )
                     .await;
@@ -1010,7 +1016,13 @@ impl App {
                     forked,
                     async || {
                         startup_draft.flush_pending_events(tui).await?;
-                        run_unarchive_prompt(tui, target_session.thread_id, action).await
+                        run_unarchive_prompt(
+                            tui,
+                            target_session.thread_id,
+                            action,
+                            local_settings.tui.mouse_clicks,
+                        )
+                        .await
                     },
                 )
                 .await;

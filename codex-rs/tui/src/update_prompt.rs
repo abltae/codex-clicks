@@ -3,7 +3,11 @@
 
 #![cfg(any(not(debug_assertions), test))]
 
-use crate::bottom_pane::picker_option_list;
+use crate::bottom_pane::PickerOptionPointer;
+use crate::bottom_pane::PickerPromptHints;
+#[cfg(not(debug_assertions))]
+use crate::bottom_pane::PickerPromptScreen;
+use crate::bottom_pane::clickable_picker_option_list;
 use crate::bottom_pane::render_menu_surface;
 use crate::key_hint;
 #[cfg(not(debug_assertions))]
@@ -53,6 +57,7 @@ pub(crate) enum UpdatePromptOutcome {
 pub(crate) async fn run_update_prompt_if_needed(
     tui: &mut Tui,
     config: &Config,
+    clicks_enabled: bool,
 ) -> Result<UpdatePromptOutcome> {
     let Some(latest_version) = updates::get_upgrade_version_for_popup(config) else {
         return Ok(UpdatePromptOutcome::Continue);
@@ -61,6 +66,8 @@ pub(crate) async fn run_update_prompt_if_needed(
         return Ok(UpdatePromptOutcome::Continue);
     };
 
+    let prompt = PickerPromptScreen::enter(tui)?;
+    let tui = &mut *prompt.tui;
     let mut screen =
         UpdatePromptScreen::new(tui.frame_requester(), latest_version.clone(), update_action);
     tui.draw(u16::MAX, |frame| {
@@ -78,7 +85,18 @@ pub(crate) async fn run_update_prompt_if_needed(
                 TuiEvent::Key(key_event) => screen.handle_key(
                     crate::key_hint::base_layout_shortcut(key_event).unwrap_or(key_event),
                 ),
-                TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
+                TuiEvent::Mouse(mouse) if tui.is_alt_screen_active() => {
+                    if let Some(key) = screen.pointer.handle(mouse, clicks_enabled) {
+                        screen.handle_key(key);
+                    } else if clicks_enabled {
+                        screen.request_frame.schedule_frame();
+                    }
+                }
+                TuiEvent::FocusLost => {
+                    screen.pointer.reset();
+                    screen.request_frame.schedule_frame();
+                }
+                TuiEvent::Paste(_) | TuiEvent::Mouse(_) => {}
                 TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
                     tui.draw(u16::MAX, |frame| {
                         frame.render_widget_ref(&screen, frame.area());
@@ -120,6 +138,7 @@ struct UpdatePromptScreen {
     update_action: UpdateAction,
     highlighted: UpdateSelection,
     selection: Option<UpdateSelection>,
+    pointer: PickerOptionPointer,
 }
 
 impl UpdatePromptScreen {
@@ -135,6 +154,7 @@ impl UpdatePromptScreen {
             update_action,
             highlighted: UpdateSelection::UpdateNow,
             selection: None,
+            pointer: PickerOptionPointer::default(),
         }
     }
 
@@ -142,6 +162,7 @@ impl UpdatePromptScreen {
         if key_event.kind == KeyEventKind::Release {
             return;
         }
+        self.pointer.reset();
         if key_event.modifiers.contains(KeyModifiers::CONTROL)
             && matches!(key_event.code, KeyCode::Char('c') | KeyCode::Char('d'))
         {
@@ -207,6 +228,7 @@ impl UpdateSelection {
 
 impl WidgetRef for &UpdatePromptScreen {
     fn render_ref(&self, area: Rect, buf: &mut Buffer) {
+        self.pointer.clear_geometry();
         Clear.render(area, buf);
         let mut column = FlexRenderable::new();
 
@@ -244,24 +266,25 @@ impl WidgetRef for &UpdatePromptScreen {
         };
         column.push(
             /*flex*/ 1,
-            picker_option_list(
+            clickable_picker_option_list(
                 vec![
                     format!("Update now (runs `{update_command}`)"),
                     "Skip".to_string(),
                     "Skip until next version".to_string(),
                 ],
                 selected_index,
+                &self.pointer,
             ),
         );
         column.push(
             /*flex*/ 0,
-            Paragraph::new(Line::from(vec![
-                key_hint::plain(KeyCode::Enter).into(),
-                " continue · ".dim(),
-                key_hint::plain(KeyCode::Esc).into(),
-                " skip".dim(),
-            ]))
-            .wrap(Wrap { trim: false })
+            PickerPromptHints::new(
+                &self.pointer,
+                [
+                    (key_hint::plain(KeyCode::Enter), " continue"),
+                    (key_hint::plain(KeyCode::Esc), " skip"),
+                ],
+            )
             .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
         );
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));

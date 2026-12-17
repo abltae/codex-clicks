@@ -369,7 +369,7 @@ pub(super) async fn handle_model_migration_prompt_if_needed(
             target_description,
             can_opt_out,
         );
-        match run_model_migration_prompt(tui, prompt_copy).await? {
+        match run_model_migration_prompt(tui, prompt_copy, local_settings.tui.mouse_clicks).await? {
             ModelMigrationOutcome::Accepted => {
                 apply_accepted_model_migration(
                     config,

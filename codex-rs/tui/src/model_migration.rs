@@ -1,7 +1,10 @@
 //! Model upgrade copy and choices with shared picker presentation.
 //! Mandatory and optional migration outcomes retain their existing keyboard policy.
 
-use crate::bottom_pane::picker_option_list;
+use crate::bottom_pane::PickerOptionPointer;
+use crate::bottom_pane::PickerPromptHints;
+use crate::bottom_pane::PickerPromptScreen;
+use crate::bottom_pane::clickable_picker_option_list;
 use crate::bottom_pane::render_menu_surface;
 use crate::key_hint;
 use crate::markdown_render::render_markdown_text_with_width;
@@ -142,8 +145,9 @@ pub(crate) fn migration_copy_for_models(
 pub(crate) async fn run_model_migration_prompt(
     tui: &mut Tui,
     copy: ModelMigrationCopy,
+    clicks_enabled: bool,
 ) -> std::io::Result<ModelMigrationOutcome> {
-    let alt = AltScreenGuard::enter(tui);
+    let alt = PickerPromptScreen::enter(tui)?;
     let mut screen = ModelMigrationScreen::new(alt.tui.frame_requester(), copy);
 
     alt.tui.draw(u16::MAX, |frame| {
@@ -159,7 +163,18 @@ pub(crate) async fn run_model_migration_prompt(
             let _ = alt.tui.screen_size_for_event(&event);
             match event {
                 TuiEvent::Key(key_event) => screen.handle_key(key_event),
-                TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
+                TuiEvent::Mouse(mouse) if alt.tui.is_alt_screen_active() => {
+                    if let Some(key) = screen.pointer.handle(mouse, clicks_enabled) {
+                        screen.handle_key(key);
+                    } else if clicks_enabled {
+                        screen.request_frame.schedule_frame();
+                    }
+                }
+                TuiEvent::FocusLost => {
+                    screen.pointer.reset();
+                    screen.request_frame.schedule_frame();
+                }
+                TuiEvent::Paste(_) | TuiEvent::Mouse(_) => {}
                 TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
                     let _ = alt.tui.draw(u16::MAX, |frame| {
                         frame.render_widget_ref(&screen, frame.area());
@@ -181,6 +196,7 @@ struct ModelMigrationScreen {
     done: bool,
     outcome: ModelMigrationOutcome,
     highlighted_option: MigrationMenuOption,
+    pointer: PickerOptionPointer,
 }
 
 impl ModelMigrationScreen {
@@ -191,6 +207,7 @@ impl ModelMigrationScreen {
             done: false,
             outcome: ModelMigrationOutcome::Accepted,
             highlighted_option: MigrationMenuOption::TryNewModel,
+            pointer: PickerOptionPointer::default(),
         }
     }
 
@@ -234,6 +251,7 @@ impl ModelMigrationScreen {
         if key_event.kind == KeyEventKind::Release {
             return;
         }
+        self.pointer.reset();
 
         if is_ctrl_exit_combo(key_event) {
             self.exit();
@@ -258,6 +276,7 @@ impl ModelMigrationScreen {
 
 impl WidgetRef for &ModelMigrationScreen {
     fn render_ref(&self, area: ratatui::layout::Rect, buf: &mut ratatui::buffer::Buffer) {
+        self.pointer.clear_geometry();
         Clear.render(area, buf);
 
         let mut body = ColumnRenderable::new();
@@ -282,12 +301,13 @@ impl WidgetRef for &ModelMigrationScreen {
             };
             column.push(
                 /*flex*/ 0,
-                picker_option_list(
+                clickable_picker_option_list(
                     MigrationMenuOption::all()
                         .into_iter()
                         .map(|option| option.label().to_string())
                         .collect(),
                     selected_index,
+                    &self.pointer,
                 ),
             );
         }
@@ -297,17 +317,21 @@ impl WidgetRef for &ModelMigrationScreen {
             key_hint::plain(KeyCode::Esc).display_label()
         ));
         hints.push(if self.copy.can_opt_out {
-            " confirm · ".dim()
+            " confirm".dim()
         } else {
-            " continue · ".dim()
+            " continue".dim()
         });
-        hints.push(key_hint::ctrl(KeyCode::Char('c')).into());
-        hints.push(" quit".dim());
+        let quit = key_hint::ctrl(KeyCode::Char('c'));
         column.push(
             /*flex*/ 0,
-            Paragraph::new(Line::from(hints))
-                .wrap(Wrap { trim: false })
-                .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
+            PickerPromptHints {
+                pointer: &self.pointer,
+                segments: vec![
+                    (key_hint::plain(KeyCode::Enter), hints),
+                    (quit, vec![quit.into(), " quit".dim()]),
+                ],
+            }
+            .inset(Insets::vh(/*v*/ 0, /*h*/ 2)),
         );
         column.push(/*flex*/ 1, RenderableItem::Borrowed(&""));
         let panel = Rect {
@@ -372,26 +396,6 @@ impl ModelMigrationScreen {
                     .inset(Insets::vh(/*v*/ 0, horizontal_inset)),
             );
         }
-    }
-}
-
-// Render the prompt on the terminal's alternate screen so exiting or cancelling
-// does not leave a large blank region in the normal scrollback. This does not
-// change the prompt's appearance – only where it is drawn.
-struct AltScreenGuard<'a> {
-    tui: &'a mut Tui,
-}
-
-impl<'a> AltScreenGuard<'a> {
-    fn enter(tui: &'a mut Tui) -> Self {
-        let _ = tui.enter_alt_screen();
-        Self { tui }
-    }
-}
-
-impl Drop for AltScreenGuard<'_> {
-    fn drop(&mut self) {
-        let _ = self.tui.leave_alt_screen();
     }
 }
 
