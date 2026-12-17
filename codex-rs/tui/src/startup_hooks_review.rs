@@ -2,7 +2,10 @@
 
 use color_eyre::eyre::Result;
 use crossterm::event::KeyEventKind;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -18,8 +21,10 @@ use crate::app_event_sender::AppEventSender;
 use crate::app_server_session::AppServerSession;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::ListSelectionView;
+use crate::bottom_pane::PickerPromptScreen;
 use crate::bottom_pane::SelectionItem;
 use crate::bottom_pane::SelectionViewParams;
+use crate::bottom_pane::is_vertical_wheel;
 use crate::config_update::format_config_error;
 use crate::hooks_rpc::HookTrustUpdate;
 use crate::hooks_rpc::HooksListTarget;
@@ -90,6 +95,9 @@ async fn run_startup_hooks_review_app(
 ) -> Result<StartupHooksReviewOutcome> {
     let keymap = RuntimeKeymap::from_config(&local_settings.tui.keymap)
         .map_err(|err| color_eyre::eyre::eyre!(err))?;
+    let prompt = PickerPromptScreen::enter(tui)?;
+    let tui = &mut *prompt.tui;
+    let clicks_enabled = local_settings.tui.mouse_clicks;
     let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
     let app_event_tx = AppEventSender::new(tx_raw);
     let mut trust_all_error = None;
@@ -101,7 +109,8 @@ async fn run_startup_hooks_review_app(
         &keymap,
     );
     let mut chord_matcher = crate::keymap::KeyChordMatcher::default();
-    draw_view(tui, &view, &chord_matcher, &keymap)?;
+    let mut hover = None;
+    draw_view(tui, &view, &chord_matcher, &keymap, hover)?;
 
     tui.discard_pending_input_before_interactive_screen()?;
     let mut tui_events = tui.input_stream();
@@ -117,67 +126,87 @@ async fn run_startup_hooks_review_app(
         }
         match event {
             TuiEvent::Key(key_event) => {
+                hover = None;
+                view.reset_pointer_clicks();
                 handle_review_key(&mut view, &mut chord_matcher, &keymap, key_event);
-                let Some(selection) = selected_choice(&mut view) else {
-                    draw_view(tui, &view, &chord_matcher, &keymap)?;
-                    continue;
-                };
-                tui_events.dialog_status.clear();
-                match selection {
-                    StartupHooksReviewSelection::ReviewHooks => {
-                        return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
-                    }
-                    StartupHooksReviewSelection::ContinueWithoutTrusting => {
-                        return Ok(StartupHooksReviewOutcome::Continue);
-                    }
-                    StartupHooksReviewSelection::TrustAllAndContinue => {
-                        view = selection_view(
-                            &entry,
-                            trust_all_error.as_deref(),
-                            /*trusting_all*/ true,
-                            app_event_tx.clone(),
-                            &keymap,
-                        );
-                        draw_view(tui, &view, &chord_matcher, &keymap)?;
-                        let result = write_hook_trusts(
-                            app_server.request_handle(),
-                            entry
-                                .hooks
-                                .iter()
-                                .filter(|hook| hook_needs_review(hook))
-                                .map(|hook| HookTrustUpdate {
-                                    key: hook.key.clone(),
-                                    current_hash: hook.current_hash.clone(),
-                                })
-                                .collect(),
-                        )
-                        .await
-                        .map(|_| ())
-                        .map_err(|err| {
-                            format!("Failed to trust hooks: {}", format_config_error(&err))
-                        });
-                        match result {
-                            Ok(()) => return Ok(StartupHooksReviewOutcome::Continue),
-                            Err(err) => {
-                                trust_all_error = Some(err);
-                                view = selection_view(
-                                    &entry,
-                                    trust_all_error.as_deref(),
-                                    /*trusting_all*/ false,
-                                    app_event_tx.clone(),
-                                    &keymap,
-                                );
-                                draw_view(tui, &view, &chord_matcher, &keymap)?;
-                            }
+            }
+            TuiEvent::Mouse(mouse) if tui.is_alt_screen_active() => {
+                handle_review_mouse(&mut view, mouse, clicks_enabled, &mut hover);
+            }
+            TuiEvent::FocusLost => {
+                hover = None;
+                view.reset_pointer_clicks();
+            }
+            TuiEvent::Paste(_) | TuiEvent::Mouse(_) => continue,
+            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {}
+        }
+        if let Some(selection) = selected_choice(&mut view) {
+            tui_events.dialog_status.clear();
+            match selection {
+                StartupHooksReviewSelection::ReviewHooks => {
+                    return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
+                }
+                StartupHooksReviewSelection::ContinueWithoutTrusting => {
+                    return Ok(StartupHooksReviewOutcome::Continue);
+                }
+                StartupHooksReviewSelection::TrustAllAndContinue => {
+                    view = selection_view(
+                        &entry,
+                        trust_all_error.as_deref(),
+                        /*trusting_all*/ true,
+                        app_event_tx.clone(),
+                        &keymap,
+                    );
+                    draw_view(tui, &view, &chord_matcher, &keymap, hover)?;
+                    let result = write_hook_trusts(
+                        app_server.request_handle(),
+                        entry
+                            .hooks
+                            .iter()
+                            .filter(|hook| hook_needs_review(hook))
+                            .map(|hook| HookTrustUpdate {
+                                key: hook.key.clone(),
+                                current_hash: hook.current_hash.clone(),
+                            })
+                            .collect(),
+                    )
+                    .await
+                    .map(|_| ())
+                    .map_err(|err| format!("Failed to trust hooks: {}", format_config_error(&err)));
+                    match result {
+                        Ok(()) => return Ok(StartupHooksReviewOutcome::Continue),
+                        Err(err) => {
+                            trust_all_error = Some(err);
+                            view = selection_view(
+                                &entry,
+                                trust_all_error.as_deref(),
+                                /*trusting_all*/ false,
+                                app_event_tx.clone(),
+                                &keymap,
+                            );
                         }
                     }
                 }
             }
-            TuiEvent::Paste(_) | TuiEvent::FocusLost | TuiEvent::Mouse(_) => {}
-            TuiEvent::Draw | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::FocusGained => {
-                draw_view(tui, &view, &chord_matcher, &keymap)?;
-            }
         }
+        draw_view(tui, &view, &chord_matcher, &keymap, hover)?;
+    }
+}
+
+fn handle_review_mouse(
+    view: &mut ListSelectionView,
+    mouse: MouseEvent,
+    clicks_enabled: bool,
+    hover: &mut Option<Position>,
+) {
+    if clicks_enabled && mouse.kind == MouseEventKind::Moved {
+        *hover = mouse
+            .modifiers
+            .is_empty()
+            .then_some(Position::new(mouse.column, mouse.row));
+    }
+    if clicks_enabled || is_vertical_wheel(mouse) {
+        view.handle_mouse(mouse);
     }
 }
 
@@ -321,6 +350,7 @@ fn draw_view(
     view: &ListSelectionView,
     matcher: &crate::keymap::KeyChordMatcher,
     keymap: &RuntimeKeymap,
+    hover: Option<Position>,
 ) -> Result<()> {
     let hud = matcher.guide(&keymap.chords, &tui.frame_requester());
     tui.draw_with_shortcut_hud(u16::MAX, hud, |frame| {
@@ -333,6 +363,11 @@ fn draw_view(
             view.desired_height(area.width).min(area.height),
         );
         frame.render_widget_ref(&StandaloneSelectionView { view }, view_area);
+        if let Some(area) = hover.and_then(|point| view.mouse_hover_area(point)) {
+            frame
+                .buffer_mut()
+                .set_style(area, crate::style::control_hover_style());
+        }
     })?;
     Ok(())
 }
@@ -354,6 +389,7 @@ mod layout_tests;
 #[cfg(test)]
 mod tests {
     use super::StartupHooksReviewSelection;
+    use super::handle_review_mouse;
     use super::review_is_needed;
     use super::selected_choice;
     use super::selection_view;
@@ -373,6 +409,9 @@ mod tests {
     use crossterm::event::KeyCode;
     use crossterm::event::KeyEvent;
     use crossterm::event::KeyModifiers;
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
     use insta::assert_snapshot;
     use pretty_assertions::assert_eq;
     use ratatui::buffer::Buffer;
@@ -497,6 +536,71 @@ mod tests {
             view.handle_key_event(KeyEvent::new(KeyCode::Char(shortcut), KeyModifiers::NONE));
             assert_eq!(selected_choice(&mut view), Some(expected));
         }
+    }
+
+    #[test]
+    fn mouse_startup_hook_review_requires_an_enabled_completed_click() {
+        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
+        let keymap = RuntimeKeymap::defaults();
+        let mut view = selection_view(
+            &entry(),
+            /*trust_all_error*/ None,
+            /*trusting_all*/ false,
+            AppEventSender::new(tx_raw),
+            &keymap,
+        );
+        let lines = render_lines(&view, /*width*/ 80);
+        let row = lines
+            .lines()
+            .position(|line| line.contains("Trust all and continue"))
+            .unwrap() as u16;
+        let mouse = |kind, column| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE,
+        };
+        let mut hover = None;
+        let left = MouseButton::Left;
+        for kind in [
+            MouseEventKind::Moved,
+            MouseEventKind::Down(left),
+            MouseEventKind::Up(left),
+        ] {
+            handle_review_mouse(&mut view, mouse(kind, 6), false, &mut hover);
+        }
+        assert_eq!(hover, None);
+        assert_eq!(selected_choice(&mut view), None);
+
+        handle_review_mouse(&mut view, mouse(MouseEventKind::Moved, 6), true, &mut hover);
+        assert!(
+            hover
+                .and_then(|point| view.mouse_hover_area(point))
+                .is_some()
+        );
+        handle_review_mouse(
+            &mut view,
+            mouse(MouseEventKind::Down(left), 6),
+            true,
+            &mut hover,
+        );
+        assert_eq!(selected_choice(&mut view), None);
+        handle_review_mouse(
+            &mut view,
+            mouse(MouseEventKind::Drag(left), 7),
+            true,
+            &mut hover,
+        );
+        handle_review_mouse(
+            &mut view,
+            mouse(MouseEventKind::Up(left), 7),
+            true,
+            &mut hover,
+        );
+        assert_eq!(
+            selected_choice(&mut view),
+            Some(StartupHooksReviewSelection::TrustAllAndContinue)
+        );
     }
 
     #[test]

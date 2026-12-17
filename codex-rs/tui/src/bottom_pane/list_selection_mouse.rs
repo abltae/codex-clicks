@@ -58,6 +58,11 @@ impl ListMouseState {
 }
 
 impl ListSelectionView {
+    pub(crate) fn reset_pointer_clicks(&mut self) {
+        self.mouse.reset_row_click();
+        self.mouse.footer_click.reset();
+    }
+
     pub(super) fn record_footer_mouse(&self, area: Rect, lines: &[Line<'_>]) {
         let mut bindings = [ListAction::Accept, ListAction::Cancel]
             .into_iter()
@@ -119,7 +124,7 @@ impl ListSelectionView {
     pub(super) fn handle_footer_mouse(&mut self, event: MouseEvent) -> bool {
         let outcome = {
             let hits = self.mouse.footer.borrow();
-            self.mouse.footer_click.handle(event, |x, y| {
+            self.mouse.footer_click.handle_same_target(event, |x, y| {
                 crate::bottom_pane::toggle_list_mouse::segment_at(&hits, x, y)
             })
         };
