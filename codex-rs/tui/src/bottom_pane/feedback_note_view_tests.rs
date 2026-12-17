@@ -49,6 +49,48 @@ fn make_view(category: FeedbackCategory) -> FeedbackNoteView {
 }
 
 #[test]
+fn mouse_feedback_save_reuses_the_keyboard_action() {
+    use crossterm::event::MouseButton::Left;
+    use crossterm::event::MouseEventKind;
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let mut view = FeedbackNoteView::new(
+        FeedbackCategory::Bug,
+        /*turn_id*/ None,
+        AppEventSender::new(tx),
+        /*include_logs*/ false,
+        /*upload_audience*/ None,
+        /*can_save*/ true,
+    );
+    view.handle_paste("My note".into());
+    render(&view, 80);
+    let (_, area) = view.hint_hits.borrow()[0];
+    assert_eq!(view.mouse_hover_area((area.x, area.y).into()), Some(area));
+    for (kind, column) in [
+        (MouseEventKind::Down(Left), area.x),
+        (MouseEventKind::Drag(Left), area.x + 1),
+        (MouseEventKind::Up(Left), area.x + 1),
+    ] {
+        assert!(view.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row: area.y,
+            modifiers: KeyModifiers::NONE,
+        }));
+    }
+    assert!(view.is_complete());
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(AppEvent::SubmitFeedback {
+            reason: Some(note),
+            destination: FeedbackDestination::LocalZip,
+            include_logs: false,
+            ..
+        }) if note == "My note"
+    ));
+}
+
+#[test]
 fn feedback_category_titles() {
     for (category, title) in [
         (FeedbackCategory::BadResult, "▌ Tell us more (bad result)"),

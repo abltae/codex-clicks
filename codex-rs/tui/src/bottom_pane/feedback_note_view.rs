@@ -5,7 +5,9 @@
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -33,8 +35,12 @@ use super::CancellationEvent;
 use super::bottom_pane_view::BottomPaneView;
 use super::feedback_view::FeedbackAudience;
 use super::paste_burst::PasteBurst;
+use super::pointer_click::PlainClick;
+use super::pointer_click::PointerOutcome;
 use super::textarea::TextArea;
 use super::textarea::TextAreaState;
+use super::toggle_list_mouse::hint_segment_hits;
+use super::toggle_list_mouse::segment_at;
 
 const SAVE_LOCALLY: key_hint::KeyBinding = key_hint::ctrl(KeyCode::Char('s'));
 const FEEDBACK_POLICY_URL: &str = "https://help.openai.com/en/articles/5722486-how-your-data-is-used-to-improve-model-performance";
@@ -61,6 +67,9 @@ pub(crate) struct FeedbackNoteView {
     paste_burst: PasteBurst,
     intro_scroll: Cell<usize>,
     intro_page_height: Cell<usize>,
+    intro_area: Cell<Rect>,
+    hint_hits: RefCell<Vec<(key_hint::KeyBinding, Rect)>>,
+    hint_click: PlainClick<key_hint::KeyBinding>,
     complete: bool,
 }
 
@@ -85,6 +94,9 @@ impl FeedbackNoteView {
             paste_burst: PasteBurst::default(),
             intro_scroll: Cell::new(0),
             intro_page_height: Cell::new(1),
+            intro_area: Cell::default(),
+            hint_hits: RefCell::default(),
+            hint_click: PlainClick::default(),
             complete: false,
         }
     }
@@ -180,7 +192,37 @@ impl FeedbackNoteView {
 
 impl BottomPaneView for FeedbackNoteView {
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.hint_click.reset();
         self.handle_key_event_at(key_event, Instant::now());
+    }
+
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.hint_hits
+            .borrow()
+            .iter()
+            .find_map(|(_, area)| area.contains(point).then_some(*area))
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(rows) = super::wheel_rows_in(event, self.intro_area.get()) {
+            self.hint_click.reset();
+            self.intro_scroll
+                .set(self.intro_scroll.get().saturating_add_signed(rows.into()));
+            return true;
+        }
+        let hints = &self.hint_hits;
+        match self
+            .hint_click
+            .handle_same_target(event, |x, y| segment_at(&hints.borrow(), x, y))
+        {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(binding) => {
+                let (code, modifiers) = binding.parts();
+                self.handle_key_event(KeyEvent::new(code, modifiers));
+                true
+            }
+        }
     }
 
     fn on_ctrl_c(&mut self) -> CancellationEvent {
@@ -227,6 +269,8 @@ impl Renderable for FeedbackNoteView {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.intro_area.set(Rect::default());
+        self.hint_hits.borrow_mut().clear();
         if area.height == 0 || area.width == 0 {
             return;
         }
@@ -245,6 +289,7 @@ impl Renderable for FeedbackNoteView {
             height: input_area.y.saturating_sub(area.y),
             ..area
         };
+        self.intro_area.set(intro_area);
         let (_, placeholder) = feedback_title_and_placeholder(self.category);
         let input_height = input_area.height;
         let max_scroll = intro_lines
@@ -346,33 +391,35 @@ impl Renderable for FeedbackNoteView {
             let action_line = |save: &str, send: &str| {
                 let mut actions = Vec::new();
                 if self.can_save {
-                    actions.push((SAVE_LOCALLY.display_label(), save.to_owned()));
+                    actions.push((SAVE_LOCALLY, save.to_owned()));
                 }
                 if self.upload_audience.is_some() {
-                    actions.push((
-                        key_hint::plain(KeyCode::Enter).display_label(),
-                        send.to_owned(),
-                    ));
+                    actions.push((key_hint::plain(KeyCode::Enter), send.to_owned()));
                 }
-                actions.push((
-                    key_hint::plain(KeyCode::Esc).display_label(),
-                    "cancel".into(),
-                ));
-                super::footer::footer_hint_items_line(&actions)
+                actions.push((key_hint::plain(KeyCode::Esc), "cancel".into()));
+                let labels = actions
+                    .iter()
+                    .map(|(key, label)| (key.display_label(), label.clone()))
+                    .collect::<Vec<_>>();
+                (super::footer::footer_hint_items_line(&labels), actions)
             };
-            let mut hints = action_line("save ZIP", "send to OpenAI");
+            let (mut hints, mut actions) = action_line("save ZIP", "send to OpenAI");
             if hints.width() > usize::from(area.width) {
-                hints = action_line("save", "send");
+                (hints, actions) = action_line("save", "send");
             }
-            Paragraph::new(hints).render(
-                Rect {
-                    x: area.x,
-                    y: hint_y,
-                    width: area.width,
-                    height: 1,
-                },
-                buf,
-            );
+            let hint_area = Rect {
+                x: area.x,
+                y: hint_y,
+                width: area.width,
+                height: 1,
+            };
+            let segments = actions
+                .into_iter()
+                .map(|(key, label)| (key, format!("{} {label}", key.display_label())))
+                .collect::<Vec<_>>();
+            *self.hint_hits.borrow_mut() =
+                hint_segment_hits(std::slice::from_ref(&hints), hint_area, &segments);
+            Paragraph::new(hints).render(hint_area, buf);
         }
     }
 }
