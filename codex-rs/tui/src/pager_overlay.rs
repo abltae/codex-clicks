@@ -16,6 +16,8 @@ mod transcript_tests;
 use std::io::Result;
 use std::sync::Arc;
 
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::chatwidget::ActiveCellTranscriptKey;
 use crate::history_cell::HistoryCell;
 use crate::key_hint;
@@ -29,8 +31,11 @@ use crate::tui;
 use crate::tui::TuiEvent;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use ratatui::buffer::Buffer;
 use ratatui::buffer::Cell;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
@@ -80,10 +85,22 @@ impl Overlay {
     }
 
     pub(crate) fn with_mouse_clicks_enabled(mut self, enabled: bool) -> Self {
-        if let Self::Transcript(overlay) = &mut self {
-            overlay.view.mouse_clicks_enabled = enabled;
-        }
+        self.set_mouse_clicks_enabled(enabled);
         self
+    }
+
+    pub(crate) fn set_mouse_clicks_enabled(&mut self, enabled: bool) {
+        match self {
+            Self::Transcript(overlay) => overlay.view.mouse_clicks_enabled = enabled,
+            Self::Static(overlay) => {
+                if !enabled {
+                    overlay.mouse_position = None;
+                    overlay.mouse_click.reset();
+                }
+                overlay.mouse_clicks_enabled = enabled;
+            }
+            Self::Analytics(_) => {}
+        }
     }
 
     pub(crate) fn new_static_with_lines(
@@ -103,11 +120,12 @@ impl Overlay {
     }
 
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
-        let mouse_capture = match self {
-            Overlay::Transcript(_) | Overlay::Analytics(_) => tui::MouseCapture::Enabled,
-            Overlay::Static(_) => tui::MouseCapture::Disabled,
+        let capture = if matches!(self, Overlay::Static(_)) && !tui.is_alt_screen_active() {
+            tui::MouseCapture::Disabled
+        } else {
+            tui::MouseCapture::Enabled
         };
-        tui.set_mouse_capture(mouse_capture)?;
+        tui.set_mouse_capture(capture)?;
         let result = match self {
             Overlay::Transcript(o) => o.handle_event(tui, event).map(drop),
             Overlay::Static(o) => o.handle_event(tui, event),
@@ -138,27 +156,49 @@ fn first_or_empty(
 }
 
 // Render a single line of key hints from (key(s), description) pairs.
-fn render_key_hints(area: Rect, buf: &mut Buffer, pairs: &[(Vec<ShortcutHint>, &str)]) {
+fn key_hints_line(
+    pairs: &[(Vec<ShortcutHint>, &str)],
+    mut hit: impl FnMut(KeyBinding, usize, usize),
+) -> Line<'static> {
     let mut spans: Vec<Span<'static>> = vec![" ".into()];
+    let mut x = 1;
     let mut first = true;
     for (keys, desc) in pairs {
         if !first {
             spans.push(" · ".dim());
+            x += 3;
         }
         for (i, key) in keys.iter().enumerate() {
             if i > 0 {
                 spans.extend(crate::key_hint::key_label_spans("/"));
+                x += 1;
             }
-            spans.extend(key.spans());
+            let key_spans = key.spans();
+            let width = key_spans.iter().map(Span::width).sum::<usize>();
+            if let ShortcutHint::Single(binding) = key {
+                let width = if keys.len() == 1 {
+                    width + 1 + Span::raw(*desc).width()
+                } else {
+                    width
+                };
+                hit(*binding, x, width);
+            }
+            x += width;
+            spans.extend(key_spans);
         }
         spans.push(" ".into());
         spans.push(Span::from(desc.to_string()));
+        x += 1 + Span::raw(*desc).width();
         first = false;
     }
-    Paragraph::new(vec![Line::from(spans).dim()]).render(area, buf);
+    Line::from(spans).dim()
 }
 
-fn render_navigation_hints(area: Rect, buf: &mut Buffer, keymap: &PagerKeymap) {
+fn render_key_hints(area: Rect, buf: &mut Buffer, pairs: &[(Vec<ShortcutHint>, &str)]) {
+    Paragraph::new(key_hints_line(pairs, |_, _, _| {})).render(area, buf);
+}
+
+fn navigation_hints(keymap: &PagerKeymap) -> Vec<(Vec<ShortcutHint>, &'static str)> {
     let actions = [
         ("scroll_up", &keymap.scroll_up),
         ("scroll_down", &keymap.scroll_down),
@@ -169,7 +209,7 @@ fn render_navigation_hints(area: Rect, buf: &mut Buffer, keymap: &PagerKeymap) {
     ];
     const ACTIONS_PER_HINT: usize = 2;
     let (action_groups, _) = actions.as_chunks::<ACTIONS_PER_HINT>();
-    let hints = action_groups
+    action_groups
         .iter()
         .zip(["to scroll", "to page", "to jump"])
         .map(|(actions, description)| {
@@ -181,8 +221,11 @@ fn render_navigation_hints(area: Rect, buf: &mut Buffer, keymap: &PagerKeymap) {
                 description,
             )
         })
-        .collect::<Vec<_>>();
-    render_key_hints(area, buf, &hints);
+        .collect()
+}
+
+fn render_navigation_hints(area: Rect, buf: &mut Buffer, keymap: &PagerKeymap) {
+    render_key_hints(area, buf, &navigation_hints(keymap));
 }
 
 /// Generic widget for rendering a pager view.
@@ -441,6 +484,11 @@ pub(crate) struct StaticOverlay {
     pub(crate) action: Option<PagerAction>,
     view: PagerView,
     is_done: bool,
+    mouse_clicks_enabled: bool,
+    mouse_top: Rect,
+    mouse_hints: Vec<(KeyBinding, Rect)>,
+    mouse_position: Option<Position>,
+    mouse_click: PlainClick<KeyBinding>,
 }
 
 impl StaticOverlay {
@@ -468,13 +516,19 @@ impl StaticOverlay {
             view: PagerView::new(renderables, title, /*scroll_offset*/ 0, keymap),
             is_done: false,
             action: None,
+            mouse_clicks_enabled: true,
+            mouse_top: Rect::default(),
+            mouse_hints: Vec::new(),
+            mouse_position: None,
+            mouse_click: PlainClick::default(),
         }
     }
 
-    fn render_hints(&self, area: Rect, buf: &mut Buffer) {
-        let line1 = Rect::new(area.x, area.y, area.width, 1);
-        let line2 = Rect::new(area.x, area.y.saturating_add(1), area.width, 1);
-        render_navigation_hints(line1, buf, &self.view.keymap);
+    fn render_hints(&mut self, area: Rect, buf: &mut Buffer) {
+        let line1 = Rect::new(area.x, area.y, area.width, 1).intersection(area);
+        let line2 = Rect::new(area.x, area.y.saturating_add(1), area.width, 1).intersection(area);
+        self.mouse_hints.clear();
+        self.render_mouse_hints(line1, buf, &navigation_hints(&self.view.keymap));
         let mut pairs = vec![(
             first_or_empty(&self.view.keymap, "close", &self.view.keymap.close),
             "close",
@@ -482,31 +536,123 @@ impl StaticOverlay {
         if let Some(action) = &self.action {
             pairs.push((vec![action.key.into()], action.label));
         }
-        render_key_hints(line2, buf, &pairs);
+        self.render_mouse_hints(line2, buf, &pairs);
+    }
+
+    fn render_mouse_hints(
+        &mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        pairs: &[(Vec<ShortcutHint>, &str)],
+    ) {
+        let line = key_hints_line(pairs, |binding, x, width| {
+            if self.mouse_clicks_enabled && area.height > 0 && x + width <= usize::from(area.width)
+            {
+                self.mouse_hints.push((
+                    binding,
+                    Rect::new(area.x + x as u16, area.y, width as u16, 1),
+                ));
+            }
+        });
+        Paragraph::new(line).render(area, buf);
+        if let Some(point) = self.mouse_position
+            && let Some((_, hit)) = self.mouse_hints.iter().find(|(_, hit)| hit.contains(point))
+        {
+            buf.set_style(*hit, crate::style::control_hover_style());
+        }
     }
 
     pub(crate) fn render(&mut self, area: Rect, buf: &mut Buffer) {
         let top_h = area.height.saturating_sub(Self::HINTS_HEIGHT);
         let top = Rect::new(area.x, area.y, area.width, top_h);
-        let bottom = Rect::new(area.x, area.y + top_h, area.width, Self::HINTS_HEIGHT);
+        let bottom = Rect::new(area.x, area.y + top_h, area.width, area.height - top_h);
+        self.mouse_top = top;
         self.view.render(top, buf);
         self.render_hints(bottom, buf);
     }
 }
 
 impl StaticOverlay {
+    fn handle_mouse(&mut self, tui: &mut tui::Tui, event: MouseEvent) -> Result<()> {
+        let point = Position::new(event.column, event.row);
+        let target = |point| {
+            self.mouse_hints
+                .iter()
+                .position(|(_, area)| area.contains(point))
+        };
+        let hover =
+            self.mouse_clicks_enabled && event.modifiers.is_empty() && target(point).is_some();
+        let previous = self.mouse_position.and_then(target);
+        self.mouse_position = hover.then_some(point);
+        if previous != self.mouse_position.and_then(target) {
+            tui.frame_requester().schedule_frame();
+        }
+        if event.modifiers.is_empty()
+            && self.mouse_top.contains(point)
+            && matches!(
+                event.kind,
+                MouseEventKind::ScrollUp | MouseEventKind::ScrollDown
+            )
+        {
+            self.view.scroll_offset = if event.kind == MouseEventKind::ScrollUp {
+                self.view.scroll_offset.saturating_sub(1)
+            } else {
+                self.view.scroll_offset.saturating_add(1)
+            };
+            self.mouse_click.reset();
+            tui.frame_requester().schedule_frame();
+            return Ok(());
+        }
+        if self.mouse_clicks_enabled
+            && let PointerOutcome::Clicked(binding) = self.mouse_click.handle(event, |x, y| {
+                self.mouse_hints
+                    .iter()
+                    .find_map(|(key, area)| area.contains(Position::new(x, y)).then_some(*key))
+            })
+        {
+            let (code, modifiers) = binding.parts();
+            self.handle_key(tui, KeyEvent::new(code, modifiers))?;
+        }
+        Ok(())
+    }
+
+    fn handle_key(&mut self, tui: &mut tui::Tui, key: KeyEvent) -> Result<()> {
+        if self.view.keymap.close.is_pressed(key) {
+            self.is_done = true;
+        } else if key.kind == crossterm::event::KeyEventKind::Press
+            && let Some(action) = self.action.take_if(|action| action.key.is_press(key))
+        {
+            self.is_done = true;
+            (action.run)();
+        } else {
+            return self.view.handle_key_event(tui, key);
+        }
+        Ok(())
+    }
+
     pub(crate) fn handle_event(&mut self, tui: &mut tui::Tui, event: TuiEvent) -> Result<()> {
         match event {
             TuiEvent::Key(key) => {
-                if self.view.keymap.close.is_pressed(key) {
-                    self.is_done = true;
-                } else if key.kind == crossterm::event::KeyEventKind::Press
-                    && let Some(action) = self.action.take_if(|action| action.key.is_press(key))
-                {
-                    self.is_done = true;
-                    (action.run)();
-                } else {
-                    return self.view.handle_key_event(tui, key);
+                if self.mouse_position.take().is_some() {
+                    tui.frame_requester().schedule_frame();
+                }
+                self.mouse_click.reset();
+                self.handle_key(tui, key)
+            }
+            TuiEvent::Mouse(mouse) if tui.is_alt_screen_active() => {
+                if tui.shortcut_hud_contains(mouse) {
+                    self.mouse_click.reset();
+                    if self.mouse_position.take().is_some() {
+                        tui.frame_requester().schedule_frame();
+                    }
+                    return Ok(());
+                }
+                self.handle_mouse(tui, mouse)
+            }
+            TuiEvent::FocusLost => {
+                self.mouse_click.reset();
+                if self.mouse_position.take().is_some() {
+                    tui.frame_requester().schedule_frame();
                 }
                 Ok(())
             }
@@ -547,6 +693,55 @@ mod tests {
 
     fn static_overlay(lines: Vec<Line<'static>>, title: &str) -> StaticOverlay {
         StaticOverlay::with_title(lines, title.to_string(), default_pager_keymap())
+    }
+
+    #[tokio::test]
+    async fn mouse_static_pager_scrolls_and_closes_with_footer() -> color_eyre::Result<()> {
+        let mut tui = crate::tui::test_support::make_test_tui()?;
+        let mut overlay = static_overlay((0..40).map(|_| "line".into()).collect(), "Diff");
+        let area = Rect::new(0, 0, 80, 12);
+        let mut buf = Buffer::empty(area);
+        overlay.render(area, &mut buf);
+        let close = overlay
+            .mouse_hints
+            .iter()
+            .find(|(key, _)| overlay.view.keymap.close.contains(key))
+            .expect("painted close hint")
+            .1;
+        let event = |kind, column, row| MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: crossterm::event::KeyModifiers::NONE,
+        };
+        overlay.handle_mouse(&mut tui, event(MouseEventKind::Moved, close.x, close.y))?;
+        overlay.render(area, &mut buf);
+        assert!(
+            buf[(close.x, close.y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+        overlay.handle_event(&mut tui, TuiEvent::Key(KeyCode::F(12).into()))?;
+        let mut buf = Buffer::empty(area);
+        overlay.render(area, &mut buf);
+        assert!(
+            !buf[(close.x, close.y)]
+                .modifier
+                .contains(ratatui::style::Modifier::REVERSED)
+        );
+        let down = MouseEventKind::Down(crossterm::event::MouseButton::Left);
+        let up = MouseEventKind::Up(crossterm::event::MouseButton::Left);
+        overlay.mouse_clicks_enabled = false;
+        overlay.handle_mouse(&mut tui, event(down, close.x, close.y))?;
+        overlay.handle_mouse(&mut tui, event(up, close.x, close.y))?;
+        assert!(!overlay.is_done());
+        overlay.handle_mouse(&mut tui, event(MouseEventKind::ScrollDown, 1, 2))?;
+        assert_eq!(overlay.view.scroll_offset, 1);
+        overlay.mouse_clicks_enabled = true;
+        overlay.handle_mouse(&mut tui, event(down, close.x, close.y))?;
+        overlay.handle_mouse(&mut tui, event(up, close.x, close.y))?;
+        assert!(overlay.is_done());
+        Ok(())
     }
 
     fn pager_view(

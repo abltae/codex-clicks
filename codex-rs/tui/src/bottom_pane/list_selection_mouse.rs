@@ -8,22 +8,31 @@
 use super::ListSelectionView;
 use super::SelectionActionKind;
 use super::SelectionRowDisplay;
+use crate::bottom_pane::bottom_pane_view::BottomPaneView;
 use crate::bottom_pane::mouse_hits::ClickOutcome;
 use crate::bottom_pane::mouse_hits::ClickTracker;
 use crate::bottom_pane::mouse_hits::RowHit;
 use crate::bottom_pane::mouse_hits::row_at;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::bottom_pane::scroll_state::wheel_rows_in;
 use crate::bottom_pane::selection_popup_common::ColumnWidthConfig;
 use crate::bottom_pane::selection_popup_common::row_hits_single_line_with_col_width_mode;
 use crate::bottom_pane::selection_popup_common::row_hits_with_col_width_mode;
 use crate::key_hint;
 use crate::key_hint::KeyBinding;
+use crate::key_hint::ShortcutHint;
+use crate::keymap::ListAction;
 use crossterm::event::KeyCode;
+use crossterm::event::KeyEvent;
 use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
+use ratatui::text::Line;
 use std::cell::Cell;
+use std::cell::RefCell;
 
 /// What the last render handed to the shared row renderer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -38,6 +47,8 @@ pub(super) struct RenderedRows {
 #[derive(Default)]
 pub(super) struct ListMouseState {
     rendered: Cell<Option<RenderedRows>>,
+    footer: RefCell<Vec<(KeyBinding, Rect)>>,
+    footer_click: PlainClick<KeyBinding>,
     clicks: ClickTracker<usize>,
     /// Row geometry when the pending press landed. Selecting the pressed row can rewrap or
     /// scroll the list; the release still belongs to the row the user pressed.
@@ -48,9 +59,92 @@ impl ListMouseState {
     pub(super) fn record_rows(&self, rendered: Option<RenderedRows>) {
         self.rendered.set(rendered);
     }
+
+    pub(super) fn clear_footer(&self) {
+        self.footer.borrow_mut().clear();
+    }
 }
 
 impl ListSelectionView {
+    pub(super) fn record_footer_mouse(&self, area: Rect, lines: &[Line<'_>]) {
+        let mut bindings = [ListAction::Accept, ListAction::Cancel]
+            .into_iter()
+            .filter(|action| *action != ListAction::Cancel || self.allow_cancel)
+            .filter_map(|action| match self.keymap.primary_hint(action)? {
+                ShortcutHint::Single(binding) => Some(binding),
+                ShortcutHint::Chord { .. } => None,
+            })
+            .collect::<Vec<_>>();
+        if let Some(action) = self
+            .selected_actual_idx()
+            .and_then(|idx| self.active_items().get(idx))
+            .and_then(|item| item.secondary_action.as_ref())
+        {
+            bindings.push(action.key);
+        }
+        let mut hits = self.mouse.footer.borrow_mut();
+        for (y, line) in (area.y..area.bottom()).zip(lines) {
+            let mut x = area.x;
+            for (index, span) in line.spans.iter().enumerate() {
+                let width = u16::try_from(span.width()).unwrap_or(u16::MAX);
+                if let Some(binding) = bindings.iter().find(|binding| {
+                    span.style
+                        .add_modifier
+                        .contains(ratatui::style::Modifier::BOLD)
+                        && span.content == binding.display_label()
+                }) {
+                    let description = line.spans.get(index + 1).map_or("", |s| {
+                        s.content
+                            .split(" · ")
+                            .next()
+                            .unwrap_or_default()
+                            .split(" or ")
+                            .next()
+                            .unwrap_or_default()
+                            .trim_end()
+                    });
+                    let description_width =
+                        u16::try_from(unicode_width::UnicodeWidthStr::width(description))
+                            .unwrap_or(u16::MAX);
+                    let right = x.saturating_add(width).saturating_add(description_width);
+                    if right <= area.right() {
+                        hits.push((*binding, Rect::new(x, y, right - x, 1)));
+                    }
+                }
+                x = x.saturating_add(width);
+            }
+        }
+    }
+
+    pub(super) fn footer_hover_area(&self, point: Position) -> Option<Rect> {
+        self.mouse
+            .footer
+            .borrow()
+            .iter()
+            .find_map(|(_, area)| area.contains(point).then_some(*area))
+    }
+
+    pub(super) fn handle_footer_mouse(&mut self, event: MouseEvent) -> bool {
+        let outcome = {
+            let hits = self.mouse.footer.borrow();
+            self.mouse.footer_click.handle(event, |x, y| {
+                crate::bottom_pane::toggle_list_mouse::segment_at(&hits, x, y)
+            })
+        };
+        match outcome {
+            PointerOutcome::Clicked(binding) => {
+                let (code, modifiers) = binding.parts();
+                self.handle_key_event_with_activation_key(
+                    KeyEvent::new(code, modifiers),
+                    Some(binding),
+                );
+                true
+            }
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Ignored => false,
+        }
+    }
+
     pub(super) fn row_hover_area(&self, point: ratatui::layout::Position) -> Option<Rect> {
         let rendered = self.mouse.rendered.get()?;
         if !rendered.area.contains(point) {

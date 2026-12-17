@@ -173,7 +173,7 @@ mod picker_presets;
 mod picker_rows;
 mod picker_style;
 mod picker_usage;
-mod pointer_click;
+pub(crate) mod pointer_click;
 mod shortcut_hud;
 mod shortcut_overlay;
 pub(crate) use picker_style::active_tab_style;

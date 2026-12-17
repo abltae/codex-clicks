@@ -1384,6 +1384,7 @@ impl BottomPaneView for ListSelectionView {
         }
         self.handle_more_indicator_mouse(event)
             || self.handle_tab_bar_mouse(event)
+            || self.handle_footer_mouse(event)
             || self.handle_list_mouse(event)
             || scrollbar.redraw
     }
@@ -1402,6 +1403,7 @@ impl BottomPaneView for ListSelectionView {
                     .then(|| self.tab_hits.hover_area(point))
                     .flatten()
             })
+            .or_else(|| self.footer_hover_area(point))
             .or_else(|| self.row_hover_area(point))
     }
 
@@ -1809,6 +1811,7 @@ impl Renderable for ListSelectionView {
         self.more_indicator_areas.set(/*val*/ None);
         self.search_cursor.set(/*val*/ None);
         self.mouse.record_rows(/*rendered*/ None);
+        self.mouse.clear_footer();
         self.scrollbar.forget_geometry();
         if area.height == 0 || area.width == 0 {
             return;
@@ -2113,6 +2116,7 @@ impl Renderable for ListSelectionView {
                     width: hint_area.width.saturating_sub(2),
                     height: hint_area.height,
                 };
+                self.record_footer_mouse(hint_area, &hint_lines);
                 Paragraph::new(hint_lines).dim().render(hint_area, buf);
             }
         }

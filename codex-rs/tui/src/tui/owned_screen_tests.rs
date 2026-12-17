@@ -114,11 +114,11 @@ async fn owned_screen_lifecycle_child() {
     );
     pager
         .handle_event(&mut tui, TuiEvent::FocusLost)
-        .expect("request native static input");
-    assert!(tui.mouse_capture == MouseCapture::Disabled);
+        .expect("request fullscreen static mouse input");
+    assert!(tui.mouse_capture == MouseCapture::Enabled);
     tui.leave_alt_screen_for_handoff()
         .expect("yield static pager to editor");
-    assert!(tui.mouse_capture == MouseCapture::Disabled);
+    assert!(tui.mouse_capture == MouseCapture::Enabled);
     assert_eq!(tui.terminal.viewport_area, inline);
     tui.enter_alt_screen().expect("restore static pager");
     super::ALTERNATE_SCREEN

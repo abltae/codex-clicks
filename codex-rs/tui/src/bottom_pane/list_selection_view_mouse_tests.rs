@@ -102,6 +102,35 @@ fn models(rx: &mut UnboundedReceiver<AppEvent>) -> Vec<String> {
 }
 
 #[test]
+fn mouse_footer_select_and_back_reuse_picker_keys() {
+    let (mut view, mut rx) = view_with(SelectionViewParams {
+        items: vec![item("First")],
+        footer_hint: Some(crate::bottom_pane::popup_consts::standard_popup_hint_line()),
+        ..Default::default()
+    });
+    let buf = render(&view);
+    let accept = cell_of(&buf, "confirm");
+    assert!(
+        view.footer_hover_area(Position::new(accept.0, accept.1))
+            .is_some()
+    );
+    assert!(view.handle_mouse(press(accept)));
+    assert!(view.handle_mouse(release(accept)));
+    assert_eq!(models(&mut rx), vec!["First"]);
+
+    let (mut view, mut rx) = view_with(SelectionViewParams {
+        items: vec![item("First")],
+        footer_hint: Some(crate::bottom_pane::popup_consts::standard_popup_hint_line()),
+        ..Default::default()
+    });
+    let back = cell_of(&render(&view), "go back");
+    assert!(view.handle_mouse(press(back)));
+    assert!(view.handle_mouse(release(back)));
+    assert!(view.is_complete());
+    assert!(models(&mut rx).is_empty());
+}
+
+#[test]
 fn click_selects_then_accepts_like_enter() {
     let changes = Arc::new(Mutex::new(Vec::new()));
     let recorded = changes.clone();
