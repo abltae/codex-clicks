@@ -11,6 +11,8 @@ use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::menu_surface_padding_height;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::bottom_pane::popup_content_width;
 use crate::bottom_pane::render_menu_surface;
 use crate::render::renderable::Renderable;
@@ -19,12 +21,16 @@ use crate::wrapping::word_wrap_lines;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
+use std::cell::Cell;
+use unicode_width::UnicodeWidthStr;
 
 /// Bottom-pane view that captures one key or a two-stroke `/keymap` chord.
 ///
@@ -43,6 +49,8 @@ pub(crate) struct KeymapCaptureView {
     app_event_tx: AppEventSender,
     complete: bool,
     error_message: Option<String>,
+    cancel_area: Cell<Rect>,
+    cancel_click: PlainClick<()>,
 }
 
 impl KeymapCaptureView {
@@ -66,10 +74,12 @@ impl KeymapCaptureView {
             app_event_tx,
             complete: false,
             error_message: None,
+            cancel_area: Cell::default(),
+            cancel_click: PlainClick::default(),
         }
     }
 
-    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn lines(&self, width: u16) -> (Vec<Line<'static>>, Option<(usize, usize)>) {
         let wrap_width = usize::from(width.max(1));
         let header = vec![
             Line::from("Remap Shortcut".bold()),
@@ -98,11 +108,13 @@ impl KeymapCaptureView {
                 "Press the key that follows the configured leader. Esc cancels.".to_string()
             }
         };
-        lines.extend(
-            textwrap::wrap(&instructions, wrap_width)
-                .into_iter()
-                .map(|line| Line::from(line.into_owned().dim())),
-        );
+        let mut cancel = None;
+        for line in textwrap::wrap(&instructions, wrap_width) {
+            if let Some(prefix) = line.strip_suffix("Esc cancels.") {
+                cancel = Some((prefix.width(), lines.len()));
+            }
+            lines.push(Line::from(line.into_owned().dim()));
+        }
 
         if let Some(error) = &self.error_message {
             lines.push(Line::from(""));
@@ -116,18 +128,34 @@ impl KeymapCaptureView {
             );
         }
 
-        lines
+        (lines, cancel)
     }
 }
 
 impl Renderable for KeymapCaptureView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
         let content_area = render_menu_surface(area, buf);
-        Paragraph::new(self.lines(content_area.width)).render(content_area, buf);
+        let (lines, cancel) = self.lines(content_area.width);
+        self.cancel_area.set(
+            cancel
+                .filter(|&(column, row)| {
+                    column + "Esc cancels.".len() <= usize::from(content_area.width)
+                        && row < usize::from(content_area.height)
+                })
+                .map_or(Rect::default(), |(column, row)| {
+                    Rect::new(
+                        content_area.x + column as u16,
+                        content_area.y + row as u16,
+                        "Esc cancels.".len() as u16,
+                        1,
+                    )
+                }),
+        );
+        Paragraph::new(lines).render(content_area, buf);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
-        (self.lines(popup_content_width(width)).len() as u16)
+        (self.lines(popup_content_width(width)).0.len() as u16)
             .saturating_add(menu_surface_padding_height())
     }
 }
@@ -142,6 +170,7 @@ impl BottomPaneView for KeymapCaptureView {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.cancel_click.reset();
         if key_event.kind == KeyEventKind::Release
             || (self.capture_mode == KeymapCaptureMode::Chord
                 && key_event.kind != KeyEventKind::Press)
@@ -191,6 +220,26 @@ impl BottomPaneView for KeymapCaptureView {
             }
             Err(error) => {
                 self.error_message = Some(error);
+            }
+        }
+    }
+
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        let area = self.cancel_area.get();
+        area.contains(point).then_some(area)
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        let area = self.cancel_area.get();
+        match self
+            .cancel_click
+            .handle_same_target(event, |x, y| area.contains((x, y).into()).then_some(()))
+        {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(()) => {
+                self.handle_key_event(KeyCode::Esc.into());
+                true
             }
         }
     }

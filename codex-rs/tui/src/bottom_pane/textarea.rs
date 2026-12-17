@@ -678,6 +678,29 @@ impl TextArea {
             .then(|| (area.x + col as u16, area.y + screen_row as u16))
     }
 
+    pub(in crate::bottom_pane) fn painted_byte_cell(
+        &self,
+        area: Rect,
+        state: TextAreaState,
+        pos: usize,
+    ) -> Option<(u16, u16)> {
+        if area.is_empty() || self.single_line {
+            return None;
+        }
+        let lines = self.wrapped_lines(area.width);
+        let row = lines
+            .partition_point(|line| line.start <= pos)
+            .checked_sub(1)?;
+        let line = &lines[row];
+        if pos >= line.end {
+            return None;
+        }
+        let col = display_width(&text_for_display(self.text.get(line.start..pos)?));
+        let row = row.checked_sub(self.effective_scroll(area, &lines, state))?;
+        (row < usize::from(area.height) && col < usize::from(area.width))
+            .then(|| (area.x + col as u16, area.y + row as u16))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.text.is_empty()
     }

@@ -4,7 +4,7 @@ mod dot_rows;
 pub(in crate::app) use dot_rows::DotRow;
 mod hints;
 mod input;
-mod navigation;
+pub(in crate::app) mod navigation;
 mod render;
 mod rows;
 

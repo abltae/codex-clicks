@@ -369,6 +369,56 @@ async fn failed_background_worker_only_needs_attention_for_a_pending_request() {
 }
 
 #[tokio::test]
+async fn mouse_command_center_releases_on_the_same_painted_task() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEventKind;
+
+    let (mut app, mut events, _ops) = make_test_app_with_channels().await;
+    let id = ThreadId::new();
+    let view = app.agents_overview_view(
+        vec![overview_thread(
+            id,
+            None,
+            "Mouse target",
+            ThreadStatus::Idle,
+        )],
+        Some(id),
+    );
+    let workspace = &mut app.agents_overview.workspace;
+    workspace.replace_view(view);
+    let area = Rect::new(3, 5, 65, 25);
+    let mut buf = ratatui::buffer::Buffer::empty(area);
+    workspace.view.as_ref().unwrap().render(area, &mut buf);
+    let row = area.y + painted_row(&buffer_text(&buf), "Mouse target");
+    let target = (area.x..area.right())
+        .find_map(|x| {
+            workspace
+                .view
+                .as_ref()
+                .unwrap()
+                .mouse_hover_area((x, row).into())
+        })
+        .unwrap();
+    let down = MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: target.x,
+        row,
+        modifiers: KeyModifiers::NONE,
+    };
+    assert!(!workspace.track_center_click(down, Some(area)));
+    assert!(events.try_recv().is_err());
+    assert!(workspace.track_center_click(
+        MouseEvent {
+            kind: MouseEventKind::Up(MouseButton::Left),
+            column: target.x + 1,
+            ..down
+        },
+        Some(area)
+    ));
+    assert_matches!(events.try_recv(), Ok(AppEvent::SelectAgentsOverviewThread { thread_id }) if thread_id == id);
+}
+
+#[tokio::test]
 async fn live_center_sorts_arrivals_and_status_transitions_by_update_time() {
     let (app, mut events, _ops) = make_test_app_with_channels().await;
     app.agents_overview.view_state.lock().unwrap().grouping = AgentsOverviewGrouping::Status;

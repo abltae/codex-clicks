@@ -3105,6 +3105,38 @@ async fn unbound_queued_message_edit_does_not_fall_back_to_alt_up() {
 }
 
 #[tokio::test]
+async fn mouse_queued_message_hint_restores_the_last_draft() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEvent;
+    use crossterm::event::MouseEventKind;
+
+    let (mut chat, _rx, _op_rx) = make_chatwidget_manual(None).await;
+    chat.input_queue
+        .queued_user_messages
+        .push_back(UserMessage::from("queued draft".to_string()).into());
+    chat.refresh_pending_input_preview();
+    let area = Rect::new(0, 0, 100, chat.desired_height(100));
+    chat.render(area, &mut Buffer::empty(area));
+    let target = (0..area.height)
+        .find_map(|row| chat.mouse_hover_area((4, row).into()))
+        .unwrap();
+    let row = target.y;
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), target.x),
+        (MouseEventKind::Up(MouseButton::Left), target.x + 1),
+    ] {
+        assert!(chat.handle_composer_mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE
+        }));
+    }
+    assert_eq!(chat.bottom_pane.composer_text(), "queued draft");
+    assert!(chat.input_queue.queued_user_messages.is_empty());
+}
+
+#[tokio::test]
 async fn queued_message_edit_hint_displays_configured_chords() {
     use codex_config::types::KeybindingSpec;
     use codex_config::types::KeybindingsSpec;

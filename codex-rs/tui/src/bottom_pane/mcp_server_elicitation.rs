@@ -47,6 +47,9 @@ use crate::bottom_pane::ChatComposer;
 use crate::bottom_pane::ChatComposerConfig;
 use crate::bottom_pane::InputResult;
 use crate::bottom_pane::bottom_pane_view::BottomPaneView;
+use crate::bottom_pane::mouse_hits::RowHit;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::bottom_pane::scroll_state::ScrollState;
 use crate::bottom_pane::selection_popup_common::GenericDisplayRow;
 use crate::bottom_pane::selection_popup_common::measure_rows_height;
@@ -54,6 +57,8 @@ use crate::bottom_pane::selection_popup_common::menu_surface_inset;
 use crate::bottom_pane::selection_popup_common::menu_surface_padding_height;
 use crate::bottom_pane::selection_popup_common::render_menu_surface;
 use crate::bottom_pane::selection_popup_common::render_rows;
+use crate::bottom_pane::selection_popup_common::row_hits;
+use crate::bottom_pane::wheel_rows_in;
 use crate::footer_hint::shortcut;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
@@ -66,6 +71,10 @@ use crate::render::renderable::Renderable;
 use crate::terminal_program_status::ProgramStatusKind;
 use crate::text_formatting::format_json_compact;
 use crate::text_formatting::truncate_text;
+use crossterm::event::MouseEvent;
+use ratatui::layout::Position;
+use std::cell::Cell;
+use std::cell::RefCell;
 
 const DECLINE_FORM: KeyBinding = crate::key_hint::plain(KeyCode::F(6));
 const ANSWER_PLACEHOLDER: &str = "Type your answer";
@@ -740,6 +749,11 @@ pub(crate) struct McpServerElicitationOverlay {
     list_keymap: ListKeymap,
     composer_submit_keys: Vec<KeyBinding>,
     composer_submit_hint: Option<ShortcutHint>,
+    option_area: Cell<Rect>,
+    option_hits: RefCell<Vec<RowHit>>,
+    option_click: PlainClick<usize>,
+    footer_hits: RefCell<Vec<(KeyBinding, Rect)>>,
+    footer_click: PlainClick<KeyBinding>,
 }
 
 impl McpServerElicitationOverlay {
@@ -792,6 +806,11 @@ impl McpServerElicitationOverlay {
             list_keymap: keymap.list,
             composer_submit_keys: keymap.composer.submit,
             composer_submit_hint,
+            option_area: Cell::default(),
+            option_hits: RefCell::default(),
+            option_click: PlainClick::default(),
+            footer_hits: RefCell::default(),
+            footer_click: PlainClick::default(),
         };
         overlay.reset_for_request();
         overlay.restore_current_draft();
@@ -1053,7 +1072,15 @@ impl McpServerElicitationOverlay {
         sections.join("\n\n")
     }
 
+    #[cfg(test)]
     fn footer_tips(&self) -> Vec<Line<'static>> {
+        self.footer_actions()
+            .into_iter()
+            .map(|(line, _)| line)
+            .collect()
+    }
+
+    fn footer_actions(&self) -> Vec<(Line<'static>, Option<KeyBinding>)> {
         let mut tips = Vec::new();
         let is_last_field = self.current_index().saturating_add(1) >= self.field_count();
         let submit_hint = if self.current_field_is_select() {
@@ -1062,48 +1089,70 @@ impl McpServerElicitationOverlay {
             self.composer_submit_hint
         };
         if let Some(submit_hint) = submit_hint.map(ShortcutHint::display_label) {
-            if self.field_count() == 1 {
-                tips.push(shortcut(&submit_hint, "to submit"));
-            } else if is_last_field {
-                tips.push(shortcut(&submit_hint, "to submit all"));
+            let binding = if self.current_field_is_select() {
+                Some(crate::key_hint::plain(KeyCode::Enter))
             } else {
-                tips.push(shortcut(&submit_hint, "to submit answer"));
+                self.composer_submit_keys.first().copied()
+            };
+            if self.field_count() == 1 {
+                tips.push((shortcut(&submit_hint, "to submit"), binding));
+            } else if is_last_field {
+                tips.push((shortcut(&submit_hint, "to submit all"), binding));
+            } else {
+                tips.push((shortcut(&submit_hint, "to submit answer"), binding));
             }
         }
         if self.field_count() > 1 {
             if self.current_field_is_select() {
-                tips.push(shortcut("←/→", "to navigate fields"));
+                tips.push((shortcut("←/→", "to navigate fields"), None));
             } else {
-                tips.push(shortcut(
-                    &format!(
-                        "{} / {}",
-                        crate::key_hint::ctrl(KeyCode::Char('p')).display_label(),
-                        crate::key_hint::ctrl(KeyCode::Char('n')).display_label()
+                tips.push((
+                    shortcut(
+                        &format!(
+                            "{} / {}",
+                            crate::key_hint::ctrl(KeyCode::Char('p')).display_label(),
+                            crate::key_hint::ctrl(KeyCode::Char('n')).display_label()
+                        ),
+                        "change field",
                     ),
-                    "change field",
+                    None,
                 ));
             }
         }
         if self.request.response_mode == McpServerElicitationResponseMode::FormContent {
-            tips.push(shortcut(&DECLINE_FORM.display_label(), "to decline"));
+            tips.push((
+                shortcut(&DECLINE_FORM.display_label(), "to decline"),
+                Some(DECLINE_FORM),
+            ));
         }
-        tips.push(shortcut("esc", "to cancel"));
+        tips.push((
+            shortcut("esc", "to cancel"),
+            Some(crate::key_hint::plain(KeyCode::Esc)),
+        ));
         tips
     }
 
-    fn footer_tip_lines(&self, width: u16) -> Vec<Vec<Line<'static>>> {
+    fn footer_tip_lines(&self, width: u16) -> Vec<Vec<(Line<'static>, Option<KeyBinding>)>> {
         let mut tips = Vec::new();
         if let Some(error) = self.validation_error.as_ref() {
-            tips.push(Line::from(
-                error
-                    .clone()
-                    .fg(crate::style::accent_color())
-                    .bold()
-                    .not_dim(),
+            tips.push((
+                Line::from(
+                    error
+                        .clone()
+                        .fg(crate::style::accent_color())
+                        .bold()
+                        .not_dim(),
+                ),
+                None,
             ));
         }
-        tips.extend(self.footer_tips());
-        wrap_footer_tips(width, tips)
+        tips.extend(self.footer_actions());
+        crate::footer_hint::wrap_hint_rows(
+            tips,
+            width,
+            UnicodeWidthStr::width(FOOTER_SEPARATOR),
+            |(line, _)| line.width(),
+        )
     }
 
     fn options_required_height(&self, width: u16) -> u16 {
@@ -1205,6 +1254,15 @@ impl McpServerElicitationOverlay {
             answer.selection.clamp_selection(options_len);
             answer.answer_committed = committed;
         }
+    }
+
+    fn accept_option(&mut self, index: usize) {
+        self.validation_error = None;
+        if let Some(answer) = self.current_answer_mut() {
+            answer.selection.selected_idx = Some(index);
+        }
+        self.select_current_option(/*committed*/ true);
+        self.go_next_or_submit();
     }
 
     fn clear_selection(&mut self) {
@@ -1408,6 +1466,8 @@ impl McpServerElicitationOverlay {
             }
             state.ensure_visible(rows.len(), area.height as usize);
             render_rows(area, buf, &rows, &state, rows.len().max(1), "No options");
+            self.option_area.set(area);
+            *self.option_hits.borrow_mut() = row_hits(area, &rows, &state, rows.len().max(1));
             return;
         }
         if self.current_field_is_secret() {
@@ -1433,7 +1493,7 @@ impl McpServerElicitationOverlay {
         };
         let mut tip_lines = self.footer_tip_lines(area.width);
         if let Some(prefix) = option_tip {
-            let mut tips = vec![prefix];
+            let mut tips = vec![(prefix, None)];
             if let Some(first_line) = tip_lines.first_mut() {
                 let mut first = Vec::new();
                 std::mem::swap(first_line, &mut first);
@@ -1445,10 +1505,27 @@ impl McpServerElicitationOverlay {
         }
         for (row_idx, tips) in tip_lines.into_iter().take(area.height as usize).enumerate() {
             let mut spans = Vec::new();
-            for (tip_idx, tip) in tips.into_iter().enumerate() {
+            let mut column = 0;
+            for (tip_idx, (tip, binding)) in tips.into_iter().enumerate() {
                 if tip_idx > 0 {
                     spans.push(FOOTER_SEPARATOR.into());
+                    column += UnicodeWidthStr::width(FOOTER_SEPARATOR);
                 }
+                let end = column + tip.width();
+                if let Some(binding) = binding
+                    && end <= usize::from(area.width)
+                {
+                    self.footer_hits.borrow_mut().push((
+                        binding,
+                        Rect::new(
+                            area.x + column as u16,
+                            area.y + row_idx as u16,
+                            (end - column) as u16,
+                            1,
+                        ),
+                    ));
+                }
+                column = end;
                 spans.extend(tip.spans);
             }
             let line = Line::from(spans).dim();
@@ -1479,6 +1556,9 @@ impl Renderable for McpServerElicitationOverlay {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.option_area.set(Rect::default());
+        self.option_hits.borrow_mut().clear();
+        self.footer_hits.borrow_mut().clear();
         if area.width == 0 || area.height == 0 {
             return;
         }
@@ -1607,6 +1687,8 @@ impl BottomPaneView for McpServerElicitationOverlay {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.option_click.reset();
+        self.footer_click.reset();
         if key_event.kind == KeyEventKind::Release {
             return;
         }
@@ -1724,11 +1806,7 @@ impl BottomPaneView for McpServerElicitationOverlay {
                 }
                 (_, KeyCode::Char(ch)) => {
                     if let Some(option_idx) = self.option_index_for_digit(ch) {
-                        if let Some(answer) = self.current_answer_mut() {
-                            answer.selection.selected_idx = Some(option_idx);
-                        }
-                        self.select_current_option(/*committed*/ true);
-                        self.go_next_or_submit();
+                        self.accept_option(option_idx);
                     }
                 }
                 _ => {}
@@ -1817,15 +1895,68 @@ impl BottomPaneView for McpServerElicitationOverlay {
     fn dismiss_app_server_request(&mut self, request: &ResolvedAppServerRequest) -> bool {
         self.dismiss_resolved_request(request)
     }
-}
 
-fn wrap_footer_tips(width: u16, tips: Vec<Line<'static>>) -> Vec<Vec<Line<'static>>> {
-    crate::footer_hint::wrap_hint_rows(
-        tips,
-        width,
-        UnicodeWidthStr::width(FOOTER_SEPARATOR),
-        Line::width,
-    )
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.option_hits
+            .borrow()
+            .iter()
+            .find(|hit| hit.area.contains(point))
+            .map(|hit| hit.area)
+            .or_else(|| {
+                self.footer_hits
+                    .borrow()
+                    .iter()
+                    .find_map(|(_, area)| area.contains(point).then_some(*area))
+            })
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        match self.footer_click.handle_same_target(event, |x, y| {
+            self.footer_hits
+                .borrow()
+                .iter()
+                .find_map(|(binding, area)| area.contains((x, y).into()).then_some(*binding))
+        }) {
+            PointerOutcome::Ignored => {}
+            PointerOutcome::Consumed => return true,
+            PointerOutcome::Clicked(binding) => {
+                let (code, modifiers) = binding.parts();
+                self.handle_key_event(KeyEvent::new(code, modifiers));
+                return true;
+            }
+        }
+        if let Some(delta) = wheel_rows_in(event, self.option_area.get()) {
+            let action = if delta < 0 {
+                ListAction::MoveUp
+            } else {
+                ListAction::MoveDown
+            };
+            let options_len = self.options_len();
+            self.option_click.reset();
+            self.validation_error = None;
+            if let Some(answer) = self.current_answer_mut() {
+                if action == ListAction::MoveUp {
+                    answer.selection.move_up_wrap(options_len);
+                } else {
+                    answer.selection.move_down_wrap(options_len);
+                }
+                answer.answer_committed = false;
+            }
+            return true;
+        }
+
+        let outcome = self.option_click.handle_same_target(event, |x, y| {
+            super::mouse_hits::row_at(&self.option_hits.borrow(), x, y)
+        });
+        match outcome {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(index) => {
+                self.accept_option(index);
+                true
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -2830,6 +2961,44 @@ mod tests {
             .collect::<String>();
         assert_eq!(linked, url);
         insta::assert_snapshot!("mcp_form_wrapped_url", snapshot_buffer(&buf));
+    }
+
+    #[test]
+    fn mouse_elicitation_accepts_a_painted_boolean_option() {
+        use crossterm::event::MouseButton;
+        use crossterm::event::MouseEventKind;
+
+        let (tx, mut rx) = test_sender();
+        let request = from_form_request(
+            ThreadId::default(),
+            form_request(
+                "Confirm?",
+                serde_json::json!({
+                    "type": "object",
+                    "properties": {"confirmed": {"type": "boolean"}},
+                    "required": ["confirmed"]
+                }),
+                None,
+            ),
+        )
+        .unwrap();
+        let mut overlay = McpServerElicitationOverlay::new(request, tx, true, false, false);
+        let area = Rect::new(2, 3, 90, 15);
+        overlay.render(area, &mut Buffer::empty(area));
+        let target = overlay.option_hits.borrow()[1].area;
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), target.x),
+            (MouseEventKind::Up(MouseButton::Left), target.x + 1),
+        ] {
+            assert!(overlay.handle_mouse(MouseEvent {
+                kind,
+                column,
+                row: target.y,
+                modifiers: KeyModifiers::NONE
+            }));
+        }
+        assert!(overlay.is_complete());
+        assert!(rx.try_recv().is_ok());
     }
 
     #[test]

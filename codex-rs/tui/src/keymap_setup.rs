@@ -1537,6 +1537,33 @@ mod tests {
     }
 
     #[test]
+    fn mouse_keymap_inspector_closes_without_capturing_a_key() {
+        use crossterm::event::MouseButton;
+        use crossterm::event::MouseEvent;
+        use crossterm::event::MouseEventKind;
+
+        let mut view = build_keymap_debug_view(&RuntimeKeymap::defaults(), &TuiKeymap::default());
+        let area = Rect::new(2, 3, 95, 10);
+        view.render(area, &mut Buffer::empty(area));
+        let row = area.y + 1;
+        let target = (area.x..area.right())
+            .find_map(|x| view.mouse_hover_area((x, row).into()))
+            .unwrap();
+        for (kind, column) in [
+            (MouseEventKind::Down(MouseButton::Left), target.x),
+            (MouseEventKind::Up(MouseButton::Left), target.x + 1),
+        ] {
+            assert!(view.handle_mouse(MouseEvent {
+                kind,
+                column,
+                row,
+                modifiers: KeyModifiers::NONE
+            }));
+        }
+        assert!(view.is_complete());
+    }
+
+    #[test]
     fn debug_view_initial_snapshot() {
         let view = build_keymap_debug_view(&RuntimeKeymap::defaults(), &TuiKeymap::default());
 

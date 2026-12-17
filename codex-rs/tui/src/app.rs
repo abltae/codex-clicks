@@ -1022,6 +1022,12 @@ impl App {
         {
             return Ok(AppRunControl::Continue);
         }
+        if matches!(
+            event,
+            TuiEvent::FocusLost | TuiEvent::Resume | TuiEvent::Resize(_) | TuiEvent::Key(_)
+        ) {
+            self.agents_overview.workspace.reset_click();
+        }
         if self.workspace_center_owns_input() {
             match &event {
                 TuiEvent::Key(key) => {
@@ -1309,6 +1315,25 @@ impl App {
                 }
             }
             return Ok(AppRunControl::Continue);
+        }
+        if let TuiEvent::Mouse(mouse) = event
+            && tui.is_owned_screen()
+            && self.overlay.is_none()
+            && !self.workspace_center_owns_input()
+            && !self.reconnect.offline
+            && !self.transcript_view.has_active_interaction()
+            && self.chat_widget.prepare_composer_mouse(mouse)
+        {
+            use crate::bottom_pane::pointer_click::PointerOutcome;
+            match self.chat_widget.handle_footer_mouse(mouse) {
+                PointerOutcome::Clicked(action) => {
+                    return self
+                        .dispatch_footer_mouse_action(tui, app_server, action)
+                        .await;
+                }
+                PointerOutcome::Consumed => return Ok(AppRunControl::Continue),
+                PointerOutcome::Ignored => {}
+            }
         }
         self.cancel_primed_browsing_for_event(&event);
         // Transcript interactions consume otherwise-unhandled keys; let enabled voice controls

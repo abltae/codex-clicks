@@ -211,6 +211,53 @@ impl ThreadView {
 }
 
 impl App {
+    pub(super) async fn dispatch_footer_mouse_action(
+        &mut self,
+        tui: &mut tui::Tui,
+        app_server: &mut AppServerSession,
+        action: crate::bottom_pane::FooterAction,
+    ) -> Result<AppRunControl> {
+        use crate::bottom_pane::FooterAction;
+        use crate::key_hint::ShortcutHint;
+
+        self.cancel_pending_key_chord();
+        let keys = match action {
+            FooterAction::Backtrack { primed } => {
+                let key = KeyEvent::from(KeyCode::Esc);
+                if !self.should_handle_backtrack_esc(key) {
+                    return Ok(AppRunControl::Continue);
+                }
+                [Some(key), (!primed).then_some(key)]
+            }
+            FooterAction::Shortcut(hint) => {
+                let to_event = |binding: crate::key_hint::KeyBinding| {
+                    let (code, modifiers) = binding.parts();
+                    KeyEvent::new(code, modifiers)
+                };
+                match hint {
+                    ShortcutHint::Single(binding) => [Some(to_event(binding)), None],
+                    ShortcutHint::Chord { prefix, completion } => {
+                        [Some(to_event(prefix)), Some(to_event(completion))]
+                    }
+                }
+            }
+        };
+        for key in keys.into_iter().flatten() {
+            let result =
+                Box::pin(self.handle_tui_event(tui, app_server, TuiEvent::Key(key))).await?;
+            if !matches!(result, AppRunControl::Continue) {
+                return Ok(result);
+            }
+            if matches!(action, FooterAction::Backtrack { .. })
+                && self.backtrack.overlay_preview_active
+            {
+                break;
+            }
+        }
+        tui.frame_requester().schedule_frame();
+        Ok(AppRunControl::Continue)
+    }
+
     /// Like Desktop, preview images with the user's file access. Confirm the reply
     /// belongs to a workspace on this host before interpreting its paths here.
     fn check_local_image_workspace(

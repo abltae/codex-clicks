@@ -6,9 +6,11 @@
 //! in interaction priority order, then paint the surviving labels in reading order.
 
 use super::*;
+use crate::bottom_pane::FooterAction;
 use crate::bottom_pane::PASTE_REVIEW_HINT;
 use crate::bottom_pane::footer::goal_status_indicator_line;
 use crate::bottom_pane::footer::mode_indicator_line;
+use crate::bottom_pane::footer_mouse::FooterPointer;
 use crate::line_truncation::line_width;
 use crate::style::secondary_text_style;
 use ratatui::style::Styled;
@@ -61,6 +63,7 @@ struct Label {
     kind: Kind,
     forms: Vec<(usize, Line<'static>)>,
     selected: Option<usize>,
+    action: Option<FooterAction>,
 }
 
 impl Label {
@@ -90,6 +93,24 @@ impl Row {
 
 impl Hints {
     fn add(&mut self, kind: Kind, forms: impl IntoIterator<Item = Line<'static>>) {
+        self.add_label(kind, forms, None);
+    }
+
+    fn add_action(
+        &mut self,
+        kind: Kind,
+        forms: impl IntoIterator<Item = Line<'static>>,
+        key: key_hint::ShortcutHint,
+    ) {
+        self.add_label(kind, forms, Some(FooterAction::Shortcut(key)));
+    }
+
+    fn add_label(
+        &mut self,
+        kind: Kind,
+        forms: impl IntoIterator<Item = Line<'static>>,
+        action: Option<FooterAction>,
+    ) {
         let forms: Vec<_> = forms
             .into_iter()
             .map(|line| (line_width(&line), line))
@@ -100,6 +121,7 @@ impl Hints {
                 kind,
                 forms,
                 selected: Some(0),
+                action,
             });
         }
     }
@@ -197,7 +219,12 @@ impl Hints {
         self.placement(two)
     }
 
-    pub(super) fn render(mut self, area: Rect, buf: &mut Buffer) -> Option<Rect> {
+    pub(super) fn render(
+        mut self,
+        area: Rect,
+        buf: &mut Buffer,
+        pointer: &FooterPointer,
+    ) -> Option<Rect> {
         if area.is_empty() {
             return None;
         }
@@ -219,6 +246,9 @@ impl Hints {
                 && rows[row].width() < usize::from(area.width);
             let rect = Rect::new(*x - u16::from(inset), y, *cells as u16, 1);
             Widget::render(line, rect, buf);
+            if let Some(action) = label.action {
+                pointer.record(action, rect);
+            }
             if label.kind == Warning {
                 warning = Some(rect);
             }
@@ -303,12 +333,13 @@ impl ChatComposer {
             && self.is_task_running
             && let Some(key) = self.footer.queue_key
         {
-            hints.add(
+            hints.add_action(
                 Action,
                 [
                     shortcut(key, " to queue message"),
                     shortcut(key, " to queue"),
                 ],
+                key,
             );
         }
         if let Some(label) = &self.footer.side_conversation_context_label {
@@ -337,13 +368,8 @@ impl ChatComposer {
         if can_navigate && !self.is_in_paste_burst() {
             let empty = mode == FooterMode::ComposerEmpty;
             if empty && self.agents_navigation_available() {
-                hints.add(
-                    Agents,
-                    [shortcut(
-                        key_hint::plain(KeyCode::Left).into(),
-                        " for agents",
-                    )],
-                );
+                let key = key_hint::plain(KeyCode::Left).into();
+                hints.add_action(Agents, [shortcut(key, " for agents")], key);
             }
             let escape = KeyEvent::from(KeyCode::Esc);
             if let Some(key) = options.stream_interrupt_key
@@ -356,12 +382,13 @@ impl ChatComposer {
                 } else {
                     " to interrupt"
                 };
-                hints.add(
+                hints.add_action(
                     if empty { Action } else { Interrupt },
                     [shortcut(key, label)],
+                    key,
                 );
             } else if empty && let Some(key) = self.footer.toggle_shortcuts_key {
-                hints.add(Shortcuts, [shortcut(key, " for shortcuts")]);
+                hints.add_action(Shortcuts, [shortcut(key, " for shortcuts")], key);
             }
         }
         let show_warning = self.show_warning_notice(options);

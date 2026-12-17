@@ -274,6 +274,7 @@
 //! On supported terminals the local draft references also have a strip of thumbnails.
 //! It shows the first attachments that fit and a count of those hidden. Removing a
 //! reference removes its preview through the same attachment bookkeeping used for submission.
+//! In fullscreen, an image or paste placeholder's × removes the same atomic attachment.
 //!
 //! # Remote Image Rows (Up/Down/Delete)
 //!
@@ -439,6 +440,7 @@ use codex_protocol::user_input::MAX_USER_INPUT_TEXT_CHARS;
 use codex_protocol::user_input::TextElement;
 
 mod agents_navigation;
+mod attachment_mouse;
 mod attachment_state;
 mod completion_target;
 pub(super) mod composer_layout;
@@ -699,6 +701,8 @@ pub(crate) struct ChatComposer {
     effort_observed: bool,
     luna_reserve_active: bool,
     attachments: AttachmentState,
+    attachment_pointer: attachment_mouse::AttachmentPointer,
+    pub(super) footer_pointer: super::footer_mouse::FooterPointer,
     placeholder_text: String,
     blocks_direct_input: bool,
     is_task_running: bool,
@@ -883,6 +887,8 @@ impl ChatComposer {
             effort_observed: false,
             luna_reserve_active: false,
             attachments: AttachmentState::default(),
+            attachment_pointer: attachment_mouse::AttachmentPointer::default(),
+            footer_pointer: super::footer_mouse::FooterPointer::default(),
             placeholder_text,
             blocks_direct_input: false,
             is_task_running: false,
@@ -2095,6 +2101,8 @@ impl ChatComposer {
 
     /// Handle a key event coming from the main UI.
     pub fn handle_key_event(&mut self, key_event: KeyEvent) -> (InputResult, bool) {
+        self.attachment_pointer.reset();
+        self.footer_pointer.reset();
         self.set_restricted_input_mode(/*mode*/ None);
         if !self.draft.input_enabled {
             return (InputResult::None, false);
@@ -4775,6 +4783,8 @@ impl ChatComposer {
             footer: footer_rect,
         } = self.layout_with_options(area, options);
         self.clear_history_search_hits();
+        self.attachment_pointer.clear_hits();
+        self.footer_pointer.clear_geometry();
         self.render_status_surface(status, buf, options);
         self.popups.pointer.set_area(Rect::default());
         if self.popups.active.is_above_composer()
@@ -4835,7 +4845,7 @@ impl ChatComposer {
             _ if options.unfocused => {}
             (_, Some(hints)) => {
                 let hint_area = passive_hints::hint_area(footer_rect);
-                painted_warning = hints.render(hint_area, buf);
+                painted_warning = hints.render(hint_area, buf, &self.footer_pointer);
             }
             (Some(footer), None) => {
                 self.render_transcript_footer(transcript_hint_area, buf, footer, warning_area);
@@ -4927,6 +4937,22 @@ impl ChatComposer {
                     } else if let Some(items) = active_footer_hint_override {
                         render_footer_hint_items(hint_rect, buf, items);
                     } else if !passive_mode {
+                        if footer_props.mode == FooterMode::EscHint {
+                            let indent =
+                                (crate::ui_consts::FOOTER_INDENT_COLS as u16).min(hint_rect.width);
+                            let width = crate::bottom_pane::footer::esc_hint_line(
+                                footer_props.esc_backtrack_hint,
+                            )
+                            .width() as u16;
+                            if hint_rect.height > 0 && width <= hint_rect.width - indent {
+                                self.footer_pointer.record(
+                                    super::FooterAction::Backtrack {
+                                        primed: footer_props.esc_backtrack_hint,
+                                    },
+                                    Rect::new(hint_rect.x + indent, hint_rect.y, width, 1),
+                                );
+                            }
+                        }
                         render_footer_from_props(
                             hint_rect,
                             buf,
@@ -4983,15 +5009,18 @@ impl ChatComposer {
                 .selected_remote_image_index
                 .unwrap_or_default()
                 .saturating_sub(usize::from(remote_images_rect.height) - 1);
-            Paragraph::new(
-                self.attachments
-                    .remote_image_lines()
-                    .into_iter()
-                    .skip(first)
-                    .collect::<Vec<_>>(),
-            )
-            .style(style)
-            .render(remote_images_rect, buf);
+            let lines = self
+                .attachments
+                .remote_image_lines()
+                .into_iter()
+                .skip(first)
+                .collect::<Vec<_>>();
+            Paragraph::new(lines.clone())
+                .style(style)
+                .render(remote_images_rect, buf);
+            if options.max_height.is_some() && !options.unfocused && !options.is_dialog_backdrop {
+                self.paint_remote_image_remove(remote_images_rect, first, &lines, buf);
+            }
         }
         if !textarea_rect.is_empty() {
             let prompt = if self.draft.input_enabled {
@@ -5059,6 +5088,10 @@ impl ChatComposer {
                         Style::default(),
                         &highlights,
                     );
+                }
+                if options.max_height.is_some() && !options.unfocused && !options.is_dialog_backdrop
+                {
+                    self.paint_inline_attachment_remove(textarea_rect, *state, buf);
                 }
             }
             if self.draft.preview_started.is_some()

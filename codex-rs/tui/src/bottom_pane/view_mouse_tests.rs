@@ -63,6 +63,31 @@ const KINDS: [MouseEventKind; 5] = [
 ];
 
 #[test]
+fn mouse_footer_replays_only_a_matching_painted_hint() {
+    let (tx, _rx) = unbounded_channel();
+    let mut pane = test_pane(AppEventSender::new(tx));
+    let action =
+        FooterAction::Shortcut(crate::key_hint::plain(crossterm::event::KeyCode::F(12)).into());
+    let area = Rect::new(4, 2, 8, 1);
+    pane.composer.footer_pointer.record(action, area);
+    assert_eq!(pane.mouse_hover_area((4, 2).into()), Some(area));
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 2)),
+        PointerOutcome::Consumed
+    );
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(MouseEventKind::Up(MouseButton::Left), 5, 2)),
+        PointerOutcome::Clicked(action)
+    );
+    pane.set_mouse_clicks_enabled(false);
+    assert_eq!(pane.mouse_hover_area((4, 2).into()), None);
+    assert_eq!(
+        pane.handle_footer_mouse(mouse(MouseEventKind::Down(MouseButton::Left), 4, 2)),
+        PointerOutcome::Ignored
+    );
+}
+
+#[test]
 fn routes_pointer_events_to_the_top_view_only() {
     let (tx, _rx) = unbounded_channel();
     let mut pane = test_pane(AppEventSender::new(tx));

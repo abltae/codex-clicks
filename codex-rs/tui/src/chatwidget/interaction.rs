@@ -61,6 +61,14 @@ impl ChatWidget {
     }
 
     pub(crate) fn handle_composer_mouse(&mut self, event: crossterm::event::MouseEvent) -> bool {
+        match self.bottom_pane.handle_queued_input_mouse(event) {
+            crate::bottom_pane::pointer_click::PointerOutcome::Clicked(()) => {
+                self.edit_last_queued_input();
+                return true;
+            }
+            crate::bottom_pane::pointer_click::PointerOutcome::Consumed => return true,
+            crate::bottom_pane::pointer_click::PointerOutcome::Ignored => {}
+        }
         let handled = self.bottom_pane.handle_composer_mouse(event);
         // A popup click replays the popup's accept key; route its result like the key path does.
         if let Some(input_result) = self.bottom_pane.take_composer_popup_input_result() {
@@ -75,6 +83,14 @@ impl ChatWidget {
             self.handle_composer_input_result(input_result, /*had_modal_or_popup*/ true);
         }
         handled
+    }
+
+    pub(crate) fn handle_footer_mouse(
+        &mut self,
+        event: crossterm::event::MouseEvent,
+    ) -> crate::bottom_pane::pointer_click::PointerOutcome<crate::bottom_pane::FooterAction> {
+        self.sync_mouse_clicks();
+        self.bottom_pane.handle_footer_mouse(event)
     }
 
     /// Snapshot the paste target without changing pending submissions. Unlike mouse paste,
@@ -410,14 +426,7 @@ impl ChatWidget {
             && (self.has_queued_follow_up_messages() || self.pending_image_submission.is_some())
             && self.bottom_pane.no_modal_or_popup_active()
         {
-            if let Some(composer) = self.pop_latest_queued_composer_state() {
-                self.restore_composer_state(composer);
-                self.refresh_startup_recovery();
-                self.refresh_pending_input_preview();
-                self.request_redraw();
-            } else {
-                self.cancel_image_submission();
-            }
+            self.edit_last_queued_input();
             return KeyEventAction::None;
         }
 
@@ -886,6 +895,17 @@ impl ChatWidget {
 
         if self.is_cancellable_work_active() && self.submit_op(AppCommand::interrupt()) {
             self.pause_active_goal_for_interrupt();
+        }
+    }
+
+    fn edit_last_queued_input(&mut self) {
+        if let Some(composer) = self.pop_latest_queued_composer_state() {
+            self.restore_composer_state(composer);
+            self.refresh_startup_recovery();
+            self.refresh_pending_input_preview();
+            self.request_redraw();
+        } else {
+            self.cancel_image_submission();
         }
     }
 

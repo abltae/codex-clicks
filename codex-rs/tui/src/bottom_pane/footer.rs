@@ -918,7 +918,7 @@ fn quit_shortcut_reminder_line(key: KeyBinding) -> Line<'static> {
     line
 }
 
-fn esc_hint_line(esc_backtrack_hint: bool) -> Line<'static> {
+pub(super) fn esc_hint_line(esc_backtrack_hint: bool) -> Line<'static> {
     let esc = key_hint::plain(KeyCode::Esc);
     if esc_backtrack_hint {
         let mut line = Line::from(esc.spans());

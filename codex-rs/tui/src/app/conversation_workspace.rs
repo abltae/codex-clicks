@@ -3,6 +3,7 @@
 
 use super::App;
 use super::agents_overview_view::AgentsOverviewView;
+use super::agents_overview_view::command_center::navigation::PointerTarget;
 use super::sidebar::PaneFocus;
 use crate::activation_key_guard::ActivationKeyGuard;
 use crate::activation_key_guard::ActivationKeySuppression;
@@ -11,6 +12,8 @@ use crate::app_event::ExitMode;
 use crate::app_server_session::AppServerSession;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::chatwidget::ChatWidget;
 use crate::key_hint::KeyBinding;
 use crate::key_hint::KeyBindingListExt;
@@ -21,7 +24,6 @@ use std::time::Instant;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyModifiers;
-use crossterm::event::MouseButton;
 use crossterm::event::MouseEvent;
 use crossterm::event::MouseEventKind;
 use ratatui::layout::Constraint;
@@ -59,6 +61,7 @@ pub(super) struct Workspace {
     pub(super) view: Option<AgentsOverviewView>,
     /// None while the dock is closed.
     focus: Option<Pane>,
+    click: PlainClick<PointerTarget>,
     pub(super) motion: super::pane_motion::PaneMotion,
     pub(super) fraction: Option<f64>,
     pub(super) width: Option<u16>,
@@ -84,6 +87,25 @@ impl Workspace {
             view.follow_changed_conversation(previous);
         }
         self.view = Some(view);
+    }
+
+    pub(super) fn reset_click(&mut self) {
+        self.click.reset();
+    }
+
+    pub(super) fn track_center_click(&mut self, mouse: MouseEvent, center: Option<Rect>) -> bool {
+        let Some(view) = &mut self.view else {
+            return false;
+        };
+        if let PointerOutcome::Clicked(_) = self.click.handle_same_target(mouse, |x, y| {
+            let point = (x, y).into();
+            center.filter(|area| area.contains(point))?;
+            view.pointer_target(point).map(|(target, _)| target)
+        }) {
+            view.click_row((mouse.column, mouse.row).into());
+            return true;
+        }
+        false
     }
 
     pub(super) fn selected_index(&self) -> Option<usize> {
@@ -164,6 +186,7 @@ impl App {
     }
 
     pub(super) fn focus_workspace_composer(&mut self, tui: &mut Tui) {
+        self.agents_overview.workspace.click.reset();
         if self.agents_overview.workspace.is_open() {
             self.agents_overview.workspace.focus = Some(Pane::Conversation);
         }
@@ -187,6 +210,7 @@ impl App {
         app_server: &mut AppServerSession,
         mut key: KeyEvent,
     ) {
+        self.agents_overview.workspace.click.reset();
         if self.cancel_dot_open(tui, app_server, &key).await {
             tui.frame_requester().schedule_frame();
             return;
@@ -289,28 +313,34 @@ impl App {
             || self.overlay.is_some()
             || self.chat_widget.has_active_view()
         {
+            self.agents_overview.workspace.click.reset();
             return false;
         }
         let viewport: Rect = tui.terminal.last_known_screen_size.into();
+        let (center, conversation) = self.workspace_areas(viewport);
+        let point = (mouse.column, mouse.row).into();
         let center_was_focused = self.agents_overview.workspace.focus == Some(Pane::Center);
+        let clicks_enabled = self.chat_widget.mouse_clicks_enabled();
+        let workspace = &mut self.agents_overview.workspace;
+        let activated = if clicks_enabled {
+            workspace.track_center_click(mouse, center)
+        } else {
+            workspace.click.reset();
+            false
+        };
         // The press chose the owner. Let its selection finish even outside its pane.
         if matches!(mouse.kind, MouseEventKind::Drag(_) | MouseEventKind::Up(_)) {
+            if activated {
+                tui.frame_requester().schedule_frame();
+            }
             return center_was_focused;
         }
 
-        let (center, conversation) = self.workspace_areas(viewport);
-        let point = (mouse.column, mouse.row).into();
         let pressed = matches!(mouse.kind, MouseEventKind::Down(_));
         if center.is_some_and(|rect| rect.contains(point)) {
             if pressed {
-                self.agents_overview.workspace.focus_center();
+                self.agents_overview.workspace.focus = Some(Pane::Center);
                 self.cancel_pending_key_chord();
-                if self.chat_widget.mouse_clicks_enabled()
-                    && mouse.kind == MouseEventKind::Down(MouseButton::Left)
-                    && let Some(view) = &mut self.agents_overview.workspace.view
-                {
-                    view.click_row(point);
-                }
             }
             if pressed
                 || self

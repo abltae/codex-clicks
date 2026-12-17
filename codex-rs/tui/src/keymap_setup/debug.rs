@@ -2,17 +2,23 @@ use codex_config::types::TuiKeymap;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
 use crossterm::event::KeyModifiers;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Widget;
+use std::cell::Cell;
 use std::time::Duration;
 use std::time::Instant;
 
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
+use crate::bottom_pane::wheel_rows_in;
 use crate::key_hint::KeyBinding;
 use crate::keymap::RuntimeKeymap;
 use crate::render::renderable::Renderable;
@@ -22,6 +28,8 @@ use super::actions::matching_actions_for_key_event;
 use super::key_event_to_config_key_spec;
 
 const MISSING_KEY_HINT_DELAY: Duration = Duration::from_secs(3);
+const INSPECTOR_INSTRUCTIONS: &str = "Press any key to see what Codex receives. Esc is inspected; ";
+const INSPECTOR_CLOSE: &str = "Ctrl+C closes.";
 const SHORT_MISSING_KEY_HINT: &str = "Tip: Codex can only inspect keys your terminal sends.";
 const DELAYED_MISSING_KEY_HINT: &str = "Still waiting? If nothing changes when you press a key, your terminal is not sending that key to Codex. Only received keys can be assigned as shortcuts.";
 
@@ -39,6 +47,11 @@ pub(crate) struct KeymapDebugView {
     opened_at: Instant,
     last_report: Option<KeymapDebugReport>,
     complete: bool,
+    viewport: Cell<Rect>,
+    close_area: Cell<Rect>,
+    close_click: PlainClick<()>,
+    scroll: usize,
+    max_scroll: Cell<usize>,
 }
 
 pub(crate) fn build_keymap_debug_view(
@@ -51,6 +64,11 @@ pub(crate) fn build_keymap_debug_view(
         opened_at: Instant::now(),
         last_report: None,
         complete: false,
+        viewport: Cell::default(),
+        close_area: Cell::default(),
+        close_click: PlainClick::default(),
+        scroll: 0,
+        max_scroll: Cell::default(),
     }
 }
 
@@ -63,9 +81,7 @@ impl KeymapDebugView {
         let wrap_width = usize::from(width.max(1));
         let mut lines = vec![
             Line::from("Keypress Inspector".bold()),
-            Line::from(
-                "Press any key to see what Codex receives. Esc is inspected; Ctrl+C closes.".dim(),
-            ),
+            Line::from(vec![INSPECTOR_INSTRUCTIONS.dim(), INSPECTOR_CLOSE.dim()]),
         ];
         let hint = if self.should_show_delayed_hint(now) {
             DELAYED_MISSING_KEY_HINT
@@ -141,7 +157,23 @@ impl KeymapDebugView {
 
 impl Renderable for KeymapDebugView {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        Paragraph::new(self.lines(area.width)).render(area, buf);
+        let lines = self.lines(area.width);
+        let limit = lines.len().saturating_sub(usize::from(area.height));
+        let top = self.scroll.min(limit);
+        self.max_scroll.set(limit);
+        self.viewport.set(area);
+        let start = INSPECTOR_INSTRUCTIONS.len() as u16;
+        let width = INSPECTOR_CLOSE.len() as u16;
+        self.close_area.set(
+            if top <= 1 && 1 - top < usize::from(area.height) && start + width <= area.width {
+                Rect::new(area.x + start, area.y + (1 - top) as u16, width, 1)
+            } else {
+                Rect::default()
+            },
+        );
+        Paragraph::new(lines)
+            .scroll((top as u16, 0))
+            .render(area, buf);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
@@ -159,9 +191,11 @@ impl BottomPaneView for KeymapDebugView {
     }
 
     fn handle_key_event(&mut self, key_event: KeyEvent) {
+        self.close_click.reset();
         if key_event.kind == KeyEventKind::Release {
             return;
         }
+        self.scroll = 0;
 
         self.last_report = Some(KeymapDebugReport {
             detected: KeyBinding::from_event(key_event),
@@ -177,6 +211,35 @@ impl BottomPaneView for KeymapDebugView {
 
     fn is_complete(&self) -> bool {
         self.complete
+    }
+
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        let area = self.close_area.get();
+        area.contains(point).then_some(area)
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(delta) = wheel_rows_in(event, self.viewport.get()) {
+            self.close_click.reset();
+            self.scroll = self
+                .scroll
+                .min(self.max_scroll.get())
+                .saturating_add_signed(isize::from(delta))
+                .min(self.max_scroll.get());
+            return true;
+        }
+        let area = self.close_area.get();
+        match self
+            .close_click
+            .handle_same_target(event, |x, y| area.contains((x, y).into()).then_some(()))
+        {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(()) => {
+                self.on_ctrl_c();
+                true
+            }
+        }
     }
 
     fn on_ctrl_c(&mut self) -> CancellationEvent {

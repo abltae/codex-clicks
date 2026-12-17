@@ -6,6 +6,9 @@ use crate::app::App;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
 use crate::bottom_pane::ViewCompletion;
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
+use crate::bottom_pane::wheel_rows_in;
 use crate::key_hint;
 use crate::keymap::KeymapContextSet;
 use crate::line_truncation::truncate_line_to_width;
@@ -19,12 +22,17 @@ use crossterm::cursor::SetCursorStyle;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 use ratatui::widgets::Paragraph;
 use ratatui::widgets::Wrap;
+use std::cell::Cell;
+use std::cell::RefCell;
+use std::ops::Range;
 
 mod form;
 pub(crate) use form::Draft;
@@ -50,6 +58,7 @@ pub(crate) fn view(
         form,
         on_save: Box::new(on_save),
         completion: None,
+        pointer: FormPointer::default(),
     })
 }
 
@@ -57,6 +66,14 @@ struct Editor {
     form: ProviderForm,
     on_save: Box<dyn Fn(Draft, ModelProviderConfigWriteParams) + Send>,
     completion: Option<ViewCompletion>,
+    pointer: FormPointer,
+}
+
+#[derive(Default)]
+struct FormPointer {
+    area: Cell<Rect>,
+    hits: RefCell<Vec<(usize, Rect)>>,
+    click: PlainClick<usize>,
 }
 
 pub(crate) struct ProviderForm {
@@ -69,6 +86,7 @@ struct FormLayout {
     paragraph: Paragraph<'static>,
     focus_row: u16,
     cursor: Option<(u16, u16)>,
+    field_rows: Vec<Range<u16>>,
 }
 
 impl ProviderForm {
@@ -176,11 +194,13 @@ impl ProviderForm {
         lines.push(Line::default());
         let mut cursor = None;
         let mut focus_row = 0;
+        let mut field_rows = Vec::new();
         let key_needs_url = !self.draft.required(Field::Url)
             && self
                 .changes()
                 .any(|(field, value)| field == Field::Variable && !value.is_empty());
         for (index, (field, input)) in self.inputs.iter().enumerate() {
+            let start = lines.len() as u16;
             let focused = index == self.draft.selected;
             let marker = if focused { "› " } else { "  " };
             let required = if self.draft.required(*field) || (*field == Field::Url && key_needs_url)
@@ -219,7 +239,10 @@ impl ProviderForm {
             let value = input.line("", example, display, area.width);
             line.spans.extend(value.spans);
             lines.push(truncate_line_to_width(line, usize::from(width)));
+            field_rows.push(start..lines.len() as u16);
         }
+        let save_row = lines.len() as u16;
+        field_rows.push(save_row..save_row + 1);
         lines.push(if self.draft.selected == self.inputs.len() {
             focus_row = lines.len() as u16;
             "› Save".bold().into()
@@ -262,14 +285,20 @@ impl ProviderForm {
             paragraph: Paragraph::new(lines).wrap(Wrap { trim: false }),
             focus_row,
             cursor,
+            field_rows,
         }
     }
 
-    fn visible_layout(&self, area: Rect) -> (Paragraph<'static>, Option<(u16, u16)>) {
+    fn visible_layout(
+        &self,
+        area: Rect,
+        pointer: Option<&FormPointer>,
+    ) -> (Paragraph<'static>, Option<(u16, u16)>) {
         let FormLayout {
             paragraph,
             cursor,
             focus_row,
+            field_rows,
         } = self.layout(area.width);
         // Show as much feedback below Save as fits while keeping the active action visible.
         let top = if self.draft.selected == self.inputs.len() {
@@ -280,6 +309,21 @@ impl ProviderForm {
         } else {
             focus_row.saturating_add(1).saturating_sub(area.height)
         };
+        if let Some(pointer) = pointer {
+            pointer.area.set(area);
+            let mut hits = pointer.hits.borrow_mut();
+            hits.clear();
+            for (index, rows) in field_rows.into_iter().enumerate() {
+                let start = rows.start.max(top);
+                let end = rows.end.min(top.saturating_add(area.height));
+                if start < end && area.width != 0 {
+                    hits.push((
+                        index,
+                        Rect::new(area.x, area.y + (start - top), area.width, end - start),
+                    ));
+                }
+            }
+        }
         (
             paragraph.scroll((top, 0)),
             cursor.map(|(x, y)| (x, y.saturating_sub(top))),
@@ -289,7 +333,7 @@ impl ProviderForm {
 
 impl Renderable for ProviderForm {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.visible_layout(area).0.render(area, buf);
+        self.visible_layout(area, None).0.render(area, buf);
     }
 
     fn desired_height(&self, width: u16) -> u16 {
@@ -297,7 +341,7 @@ impl Renderable for ProviderForm {
     }
 
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
-        let (x, y) = self.visible_layout(area).1?;
+        let (x, y) = self.visible_layout(area, None).1?;
         (y < area.height).then(|| (area.x.saturating_add(x), area.y.saturating_add(y)))
     }
 
@@ -315,7 +359,10 @@ impl Renderable for ProviderForm {
 
 impl Renderable for Editor {
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.form.render(area, buf);
+        self.form
+            .visible_layout(area, Some(&self.pointer))
+            .0
+            .render(area, buf);
     }
     fn desired_height(&self, width: u16) -> u16 {
         self.form.desired_height(width)
@@ -334,8 +381,48 @@ impl BottomPaneView for Editor {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
+        self.pointer.click.reset();
         if let Some(params) = self.form.input(key) {
             (self.on_save)(self.form.draft.clone(), params);
+        }
+    }
+
+    fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
+        self.pointer
+            .hits
+            .borrow()
+            .iter()
+            .find_map(|(_, area)| area.contains(point).then_some(*area))
+    }
+
+    fn handle_mouse(&mut self, event: MouseEvent) -> bool {
+        if let Some(delta) = wheel_rows_in(event, self.pointer.area.get()) {
+            self.handle_key_event(
+                if delta < 0 {
+                    KeyCode::Up
+                } else {
+                    KeyCode::Down
+                }
+                .into(),
+            );
+            return true;
+        }
+        match self.pointer.click.handle_same_target(event, |x, y| {
+            self.pointer
+                .hits
+                .borrow()
+                .iter()
+                .find_map(|(index, area)| area.contains((x, y).into()).then_some(*index))
+        }) {
+            PointerOutcome::Ignored => false,
+            PointerOutcome::Consumed => true,
+            PointerOutcome::Clicked(index) => {
+                self.form.draft.selected = index;
+                if index == self.form.inputs.len() {
+                    self.handle_key_event(KeyCode::Enter.into());
+                }
+                true
+            }
         }
     }
 

@@ -115,6 +115,8 @@ impl ChatComposer {
     }
 
     pub(crate) fn end_mouse_drag(&mut self) {
+        self.footer_pointer.reset();
+        self.attachment_pointer.reset();
         self.reset_history_search_click();
         self.draft.textarea.end_mouse_drag();
     }
@@ -150,6 +152,9 @@ impl ChatComposer {
         }
         if let Some(handled) = self.handle_popup_mouse(event) {
             return handled;
+        }
+        if self.handle_attachment_mouse(event) {
+            return true;
         }
         if self
             .draft

@@ -26,6 +26,45 @@ fn gateway(auth: GatewayAuth) -> ModelProviderSummary {
 }
 
 #[tokio::test]
+async fn mouse_provider_save_tolerates_jitter() {
+    use crossterm::event::MouseButton;
+    use crossterm::event::MouseEventKind;
+
+    let app = make_test_app().await;
+    let provider = gateway(GatewayAuth::EnvironmentVariable {
+        env_key: "TEAM_KEY".into(),
+    });
+    let draft = Draft::new(Some(provider.clone()), &[provider]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    let mut form = view(&app, draft, None, move |_, params| tx.send(params).unwrap());
+    form.handle_paste(" updated".into());
+    let area = Rect::new(3, 4, 100, 22);
+    let mut buf = Buffer::empty(area);
+    form.render(area, &mut buf);
+    let row = (area.y..area.bottom())
+        .find(|&y| {
+            (area.x..area.right())
+                .map(|x| buf[(x, y)].symbol())
+                .collect::<String>()
+                .trim()
+                == "Save"
+        })
+        .unwrap();
+    for (kind, column) in [
+        (MouseEventKind::Down(MouseButton::Left), area.x + 2),
+        (MouseEventKind::Up(MouseButton::Left), area.x + 3),
+    ] {
+        assert!(form.handle_mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers: KeyModifiers::NONE
+        }));
+    }
+    assert!(rx.try_recv().is_ok());
+}
+
+#[tokio::test]
 async fn clearing_configured_url_keeps_the_form_open_until_corrected() {
     let mut app = make_test_app().await;
     app.chat_widget.toggle_vim_mode_and_notify();

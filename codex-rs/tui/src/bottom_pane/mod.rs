@@ -29,6 +29,7 @@ pub(crate) use chat_composer::find_next_mention_token_range;
 pub(crate) use composer_gap::ComposerGap;
 pub(crate) use footer::footer_hint_items_line;
 pub(crate) use footer::inset_footer_hint_area;
+pub(crate) use footer_mouse::FooterAction;
 pub(crate) use status_line::StatusLine;
 pub(crate) use status_line::StatusLineFocus;
 use std::collections::VecDeque;
@@ -164,6 +165,7 @@ mod effort_status_line;
 mod experimental_features_view;
 mod file_search_popup;
 mod footer;
+pub(crate) mod footer_mouse;
 mod list_scrollbar;
 mod list_selection_view;
 mod memories_settings_view;
@@ -372,6 +374,7 @@ pub(crate) struct BottomPane {
     unified_exec_footer: UnifiedExecFooter,
     /// Preview of pending steers and queued drafts shown above the composer.
     pending_input_preview: PendingInputPreview,
+    status_hint_click: pointer_click::PlainClick<key_hint::ShortcutHint>,
     /// Inactive threads with pending approval requests.
     pending_thread_approvals: PendingThreadApprovals,
     context_window_percent: Option<i64>,
@@ -465,6 +468,7 @@ impl BottomPane {
             status_timer: crate::status_indicator_widget::StatusTimer::default(),
             unified_exec_footer: UnifiedExecFooter::new(),
             pending_input_preview: PendingInputPreview::new(),
+            status_hint_click: pointer_click::PlainClick::default(),
             pending_thread_approvals: PendingThreadApprovals::new(),
             esc_backtrack_hint: false,
             animations_enabled,
@@ -2125,6 +2129,8 @@ impl BottomPane {
     }
 
     pub(crate) fn end_composer_drag(&mut self) {
+        self.pending_input_preview.reset_pointer();
+        self.status_hint_click.reset();
         self.composer.end_mouse_drag();
     }
 

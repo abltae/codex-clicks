@@ -6,6 +6,7 @@
 //! Hook activity uses the remaining space or its own line on overflow, so it
 //! never displaces background-process controls.
 
+use std::cell::Cell;
 use std::time::Duration;
 use std::time::Instant;
 
@@ -79,6 +80,7 @@ pub(crate) struct StatusIndicatorWidget {
     hook_status_message: Option<String>,
     show_interrupt_hint: bool,
     interrupt_binding: Option<ShortcutHint>,
+    pub(crate) painted_interrupt_hint: Cell<Option<(ShortcutHint, Rect)>>,
 
     app_event_tx: AppEventSender,
     frame_requester: FrameRequester,
@@ -120,6 +122,7 @@ impl StatusIndicatorWidget {
             inline_message: None,
             hook_status_message: None,
             show_interrupt_hint: true,
+            painted_interrupt_hint: Cell::default(),
             interrupt_binding: Some(key_hint::plain(KeyCode::Esc).into()),
             app_event_tx,
             frame_requester,
@@ -300,7 +303,7 @@ impl StatusIndicator<'_> {
 
     // Share width decisions between height measurement and rendering, including
     // wide Unicode characters, remapped interrupt hints, and elapsed-time text.
-    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+    fn lines_and_hint(&self, width: u16) -> (Vec<Line<'static>>, Option<(ShortcutHint, u16, u16)>) {
         let row = self.row;
         let now = row.prepared_at.unwrap_or_else(Instant::now);
         let elapsed_duration = self.timer.display_elapsed_at(now);
@@ -322,11 +325,17 @@ impl StatusIndicator<'_> {
         if !spans.is_empty() {
             spans.push(" ".into());
         }
+        let mut hint = None;
         if self.show_interrupt_hint
             && let Some(interrupt_binding) = row.interrupt_binding
         {
             spans.push(format!("({pretty_elapsed} • ").dim());
+            let start: usize = spans.iter().map(Span::width).sum();
             spans.extend(interrupt_binding.spans());
+            let end = spans.iter().map(Span::width).sum::<usize>() + " to interrupt".len();
+            if end < usize::from(width) {
+                hint = Some((interrupt_binding, start as u16, (end - start) as u16));
+            }
             spans.push(" to interrupt)".dim());
         } else {
             spans.push(format!("({pretty_elapsed})").dim());
@@ -359,7 +368,11 @@ impl StatusIndicator<'_> {
         ));
         lines.extend(hook_overflow);
         lines.extend(row.wrapped_details_lines(width));
-        lines
+        (lines, hint)
+    }
+
+    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        self.lines_and_hint(width).0
     }
 }
 
@@ -369,6 +382,7 @@ impl Renderable for StatusIndicator<'_> {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        self.row.painted_interrupt_hint.set(None);
         if area.is_empty() {
             return;
         }
@@ -383,7 +397,13 @@ impl Renderable for StatusIndicator<'_> {
         if let Some(delay) = delay {
             self.row.frame_requester.schedule_frame_in(delay);
         }
-        Paragraph::new(Text::from(self.lines(area.width))).render(area, buf);
+        let (lines, hint) = self.lines_and_hint(area.width);
+        self.row
+            .painted_interrupt_hint
+            .set(hint.map(|(binding, column, width)| {
+                (binding, Rect::new(area.x + column, area.y, width, 1))
+            }));
+        Paragraph::new(Text::from(lines)).render(area, buf);
     }
 }
 

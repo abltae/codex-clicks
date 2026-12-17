@@ -95,6 +95,7 @@ impl ChatComposer {
     pub(crate) fn set_popup_mouse_clicks_enabled(&mut self, enabled: bool) {
         self.popups.pointer.clicks_disabled = !enabled;
         if !enabled {
+            self.attachment_pointer.reset();
             self.reset_history_search_click();
             self.popups.pointer.click.reset();
             self.popups.pointer.owns_gesture = false;
@@ -186,6 +187,9 @@ impl ChatComposer {
             return None;
         }
         if let Some(area) = self.history_search_hover_area(point) {
+            return Some(area);
+        }
+        if let Some(area) = self.attachment_pointer.hover_area(point) {
             return Some(area);
         }
         let area = self.popups.pointer.area.get();

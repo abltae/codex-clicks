@@ -10,9 +10,10 @@ use std::ops::Range;
 // The list leaves one column of padding at its right edge.
 pub(super) const STATUS_COLUMNS_MIN_WIDTH: u16 = 57;
 
-enum PointerTarget {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::app) enum PointerTarget {
     Filter(usize),
-    Row(usize),
+    Row(RowTarget),
 }
 
 pub(super) enum TaskListRow {
@@ -262,7 +263,7 @@ impl AgentsOverviewView {
         self.reconcile_command_center_selection();
     }
 
-    fn pointer_target(&self, point: Position) -> Option<(PointerTarget, Rect)> {
+    pub(in crate::app) fn pointer_target(&self, point: Position) -> Option<(PointerTarget, Rect)> {
         let state = self.state();
         if state.rename_target.is_some()
             || state.help_top.is_some()
@@ -284,15 +285,19 @@ impl AgentsOverviewView {
             .iter()
             .find(|(_, rect)| rect.contains(point))?;
         drop(state);
-        let index = match target {
+        self.pointer_row_index(target)
+            .map(|_| (PointerTarget::Row(target), rect))
+    }
+
+    fn pointer_row_index(&self, target: RowTarget) -> Option<usize> {
+        match target {
             RowTarget::Thread(id) => self
                 .visible_indices()
                 .into_iter()
                 .find(|&index| self.rows[index].thread_id == id),
             RowTarget::ShowMore => self.state().more_available().then_some(usize::MAX),
             RowTarget::Dot(index) => self.selectable_indices().contains(&index).then_some(index),
-        };
-        index.map(|index| (PointerTarget::Row(index), rect))
+        }
     }
 
     pub(in crate::app) fn mouse_hover_area(&self, point: Position) -> Option<Rect> {
@@ -302,7 +307,10 @@ impl AgentsOverviewView {
     pub(in crate::app) fn click_row(&mut self, point: Position) {
         match self.pointer_target(point) {
             Some((PointerTarget::Filter(filter), _)) => self.select_filter(filter),
-            Some((PointerTarget::Row(index), _)) => {
+            Some((PointerTarget::Row(target), _)) => {
+                let Some(index) = self.pointer_row_index(target) else {
+                    return;
+                };
                 self.selected = index;
                 self.state().show_more_selected = index == usize::MAX;
                 if self.state().connection_notice.is_none() {

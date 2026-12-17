@@ -1,11 +1,15 @@
 use crate::terminal_hyperlinks::HyperlinkLine;
 use crate::terminal_hyperlinks::HyperlinkRows;
 use crossterm::event::KeyCode;
+use crossterm::event::MouseEvent;
 use ratatui::buffer::Buffer;
+use ratatui::layout::Position;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
 use ratatui::text::Line;
 
+use crate::bottom_pane::pointer_click::PlainClick;
+use crate::bottom_pane::pointer_click::PointerOutcome;
 use crate::key_hint;
 use crate::render::renderable::Renderable;
 use crate::wrapping::RtOptions;
@@ -29,6 +33,8 @@ pub(crate) struct PendingInputPreview {
     pub(super) edit_binding: Option<key_hint::ShortcutHint>,
     /// Key combination rendered for immediately interrupting and sending steers.
     interrupt_binding: Option<key_hint::ShortcutHint>,
+    edit_area: std::cell::Cell<Rect>,
+    edit_click: PlainClick<()>,
 }
 
 enum QuestionPresence {
@@ -47,6 +53,8 @@ impl PendingInputPreview {
             queued_messages: Vec::new(),
             edit_binding: Some(key_hint::shift(KeyCode::Left).into()),
             interrupt_binding: Some(key_hint::plain(KeyCode::Esc).into()),
+            edit_area: Default::default(),
+            edit_click: PlainClick::default(),
         }
     }
 
@@ -84,7 +92,27 @@ impl PendingInputPreview {
         ));
     }
 
-    fn layout(&self, width: u16, questions: QuestionPresence) -> (HyperlinkRows, Option<usize>) {
+    pub(super) fn reset_pointer(&mut self) {
+        self.edit_click.reset();
+    }
+
+    pub(super) fn hover_area(&self, point: Position) -> Option<Rect> {
+        let area = self.edit_area.get();
+        (!self.queued_messages.is_empty() && self.edit_binding.is_some() && area.contains(point))
+            .then_some(area)
+    }
+
+    pub(super) fn handle_mouse(&mut self, event: MouseEvent) -> PointerOutcome<()> {
+        let area = self.edit_area.get();
+        self.edit_click
+            .handle_same_target(event, |x, y| area.contains((x, y).into()).then_some(()))
+    }
+
+    fn layout(
+        &self,
+        width: u16,
+        questions: QuestionPresence,
+    ) -> (HyperlinkRows, Option<usize>, Option<(usize, usize)>) {
         let has_questions = matches!(questions, QuestionPresence::Present);
         if (self.pending_steers.is_empty()
             && self.rejected_steers.is_empty()
@@ -92,7 +120,7 @@ impl PendingInputPreview {
             && !has_questions)
             || width < 4
         {
-            return (HyperlinkRows::from(Vec::new()), None);
+            return (HyperlinkRows::from(Vec::new()), None, None);
         }
 
         let mut lines = vec![];
@@ -171,6 +199,7 @@ impl PendingInputPreview {
             }
         }
 
+        let mut edit_hint = None;
         if !self.queued_messages.is_empty()
             && !has_questions
             && let Some(edit_binding) = self.edit_binding
@@ -178,15 +207,25 @@ impl PendingInputPreview {
             let mut hint = Line::from("    ");
             hint.spans.extend(edit_binding.spans());
             hint.spans.push(" edit last queued message".dim());
+            edit_hint = Some((lines.len(), hint.width()));
             lines.push(HyperlinkLine::new(hint));
         }
 
-        (HyperlinkRows::from(lines), hint_height)
+        (HyperlinkRows::from(lines), hint_height, edit_hint)
     }
 
     fn render_preview(&self, area: Rect, buf: &mut Buffer, questions: QuestionPresence) {
-        let (rows, hint_height) = self.layout(area.width, questions);
+        let (rows, hint_height, edit_hint) = self.layout(area.width, questions);
         rows.render(area, buf);
+        self.edit_area.set(
+            edit_hint
+                .filter(|&(row, width)| {
+                    row < usize::from(area.height) && width <= usize::from(area.width)
+                })
+                .map_or(Rect::default(), |(row, width)| {
+                    Rect::new(area.x + 4, area.y + row as u16, width as u16 - 4, 1)
+                }),
+        );
         self.painted_steer_hint
             .set(hint_height.is_some_and(|height| height <= usize::from(area.height)));
     }

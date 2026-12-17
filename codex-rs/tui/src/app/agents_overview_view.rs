@@ -163,8 +163,8 @@ pub(super) fn directory_group_key(cwd: &Path, worktrees_enabled: bool) -> PathBu
 }
 
 /// The item painted under the pointer, identified across task-list refreshes.
-#[derive(Clone, Copy)]
-enum RowTarget {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum RowTarget {
     Thread(ThreadId),
     Dot(usize),
     ShowMore,
